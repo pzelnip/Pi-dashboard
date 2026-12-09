@@ -7,8 +7,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Same interpreter as the Pi: uv picks it from requires-python in
-      # pyproject.toml, so a version bump there moves CI too.
+      # Same interpreter as the Pi: mise installs the Python pinned in
+      # .tool-versions, so a version bump there moves CI too.
+      - uses: jdx/mise-action@v5
+      # uv runs the tests on that Python (pyproject.toml forbids it from
+      # downloading its own).
       - uses: astral-sh/setup-uv@v6
       - name: Run unittest suite
         run: uv run python -m unittest discover -v

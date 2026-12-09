@@ -52,7 +52,7 @@ Wants=network-online.target
 Type=simple
 User=pi
 WorkingDirectory=/home/pi/temp/sandbox/Pi-dashboard
-ExecStart=/home/pi/.local/bin/uv run src/server.py
+ExecStart=/home/pi/.local/bin/mise exec -- /home/pi/.local/bin/uv run src/server.py
 Restart=always
 RestartSec=5
 
@@ -60,9 +60,10 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-`uv run` picks the interpreter from `requires-python` in
-[`pyproject.toml`](../pyproject.toml), so the Python version lives in the repo,
-not in this unit file. See [Python version](#python-version) below.
+`mise exec` puts the Python pinned in [`.tool-versions`](../.tool-versions) on
+`PATH` (a service doesn't get mise's shell activation), and `uv run` runs the
+server on it. The Python version lives in the repo, not in this unit file. See
+[Python version](#python-version) below.
 
 ### Common commands
 
@@ -76,57 +77,61 @@ journalctl -u dashboard.service -f
 
 ## Python version
 
-The service runs on a [uv](https://docs.astral.sh/uv/)-managed Python rather
-than the OS's `/usr/bin/python3`, which lags upstream patch releases.
-`pyproject.toml` sets `requires-python` (currently `==3.15.*`) and
-`python-preference = "only-managed"`, so `uv run` never falls back to the
-system Python. On first start uv creates `.venv/` in the repo (gitignored).
-The project has no dependencies; the venv only fixes the interpreter.
+The service runs on a [mise](https://mise.jdx.dev/)-installed Python rather
+than the OS's `/usr/bin/python3`, which lags upstream patch releases. mise
+installs Python and uv does everything else (the venv, running the server):
 
-uv must be installed for the `pi` user (the service's `User=`) at
+- [`.tool-versions`](../.tool-versions) pins the exact version (currently
+  `python 3.15.3`). It's the asdf format, so asdf users get the same Python.
+- [`pyproject.toml`](../pyproject.toml) sets `requires-python = "==3.15.*"` as
+  a guard, plus `python-preference = "only-system"` and
+  `python-downloads = "never"`, so uv uses mise's Python on `PATH` and never
+  installs one of its own. If mise's Python is missing, `uv run` fails rather
+  than falling back to something else.
+
+On first start uv creates `.venv/` in the repo (gitignored). The project has no
+dependencies; the venv only fixes the interpreter.
+
+Both tools must be installed for the `pi` user (the service's `User=`):
+mise at `/home/pi/.local/bin/mise` (`curl https://mise.run | sh`) and uv at
 `/home/pi/.local/bin/uv`, version 0.8 or newer.
 
-**Patch upgrades** (e.g. 3.15.0 → 3.15.1) aren't automatic:
+`update-dashboard.sh` runs `mise install` before each restart and deletes
+`.venv/` when its Python no longer matches `.tool-versions` (uv rebuilds it on
+the next start), so Python upgrades deploy like any other change.
+
+**Upgrades** (patch, e.g. 3.15.3 → 3.15.4, or minor, e.g. 3.15 → 3.16): edit
+`.tool-versions` (for a minor bump, also `requires-python` in `pyproject.toml`,
+then `uv lock`) and push. Downloading the new Python makes that one update
+take noticeably longer.
+
+**Migrating from a uv-managed Python** (one time, on the Pi):
 
 ```bash
-uv python upgrade 3.15
+curl https://mise.run | sh            # installs /home/pi/.local/bin/mise
+cd /home/pi/temp/sandbox/Pi-dashboard
+git pull
+/home/pi/.local/bin/mise install
+rm -rf .venv
+sudoedit /etc/systemd/system/dashboard.service   # ExecStart → the mise exec form above
+sudo systemctl daemon-reload
 sudo systemctl restart dashboard.service
 ```
 
-The venv follows uv's minor-version link, so it picks up the new patch without
-being recreated. Managed Pythons are shared with any other uv project of the
-`pi` user, so this upgrades them too.
-
-**Minor upgrades** (e.g. 3.15 → 3.16): change `requires-python` in
-`pyproject.toml`, run `uv lock`, and push. On the next restart `uv run`
-installs the new Python if it's missing and rebuilds `.venv/`.
+The old uv-managed Pythons can be removed with `uv python uninstall --all` if
+no other project of the `pi` user needs them.
 
 ---
 
 ## Update Script
 
-**File:** `/home/pi/temp/sandbox/Pi-dashboard/update-dashboard.sh`
+**File:** [`update-dashboard.sh`](../update-dashboard.sh)
 
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-REPO_DIR="/home/pi/temp/sandbox/Pi-dashboard"
-BRANCH="main"
-SERVICE="dashboard.service"
-
-cd "$REPO_DIR"
-
-git fetch origin "$BRANCH"
-
-LOCAL_REV="$(git rev-parse HEAD)"
-REMOTE_REV="$(git rev-parse "origin/$BRANCH")"
-
-if [ "$LOCAL_REV" != "$REMOTE_REV" ]; then
-  git pull --ff-only origin "$BRANCH"
-  sudo systemctl restart "$SERVICE"
-fi
-```
+Fetches `origin/main` and, if it's ahead (or with `--force`, which the
+dashboard's "Force update" button passes), fast-forwards, runs `mise install`
+for the Python in `.tool-versions`, deletes `.venv/` if it was built on a
+different Python version, and restarts the service. It then waits up to ten
+seconds for `/api/version` to answer.
 
 ---
 
