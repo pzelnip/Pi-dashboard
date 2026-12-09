@@ -52,7 +52,7 @@ Wants=network-online.target
 Type=simple
 User=pi
 WorkingDirectory=/home/pi/temp/sandbox/Pi-dashboard
-ExecStart=/home/pi/.local/bin/mise exec -- /home/pi/.local/bin/uv run src/server.py
+ExecStart=/usr/bin/mise exec -- /home/pi/.local/bin/uv run src/server.py
 Restart=always
 RestartSec=5
 
@@ -93,8 +93,11 @@ On first start uv creates `.venv/` in the repo (gitignored). The project has no
 dependencies; the venv only fixes the interpreter.
 
 Both tools must be installed for the `pi` user (the service's `User=`):
-mise at `/home/pi/.local/bin/mise` (`curl https://mise.run | sh`) and uv at
-`/home/pi/.local/bin/uv`, version 0.8 or newer.
+mise at `/usr/bin/mise` (installed with apt; see
+[mise's install docs](https://mise.jdx.dev/installing-mise.html)) and uv at
+`/home/pi/.local/bin/uv`, version 0.8 or newer. If mise is somewhere else, use
+that path in `ExecStart`; `update-dashboard.sh` finds it on `PATH`, falling back
+to `/home/pi/.local/bin/mise`.
 
 `update-dashboard.sh` runs `mise install` before each restart and deletes
 `.venv/` when its Python no longer matches `.tool-versions` (uv rebuilds it on
@@ -108,10 +111,10 @@ take noticeably longer.
 **Migrating from a uv-managed Python** (one time, on the Pi):
 
 ```bash
-curl https://mise.run | sh            # installs /home/pi/.local/bin/mise
+sudo apt install mise                 # after adding mise's apt repo (see above)
 cd /home/pi/temp/sandbox/Pi-dashboard
 git pull
-/home/pi/.local/bin/mise install
+mise install
 rm -rf .venv
 sudoedit /etc/systemd/system/dashboard.service   # ExecStart → the mise exec form above
 sudo systemctl daemon-reload

@@ -4,8 +4,9 @@ set -euo pipefail
 REPO_DIR="/home/pi/temp/sandbox/Pi-dashboard"
 BRANCH="main"
 SERVICE="dashboard.service"
-# Full path: cron and the dashboard's "Force update" don't have mise on PATH.
-MISE="/home/pi/.local/bin/mise"
+# mise from apt is /usr/bin/mise, which cron's PATH covers; fall back to the
+# mise.run installer's location, which it doesn't.
+MISE="$(command -v mise || echo /home/pi/.local/bin/mise)"
 
 # --force restarts the service even when the remote is already merged
 # locally. Used by the dashboard's "Force update" button so a click
