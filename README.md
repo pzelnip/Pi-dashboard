@@ -80,8 +80,12 @@ CLAUDE.md.
 
 ## Dependencies
 
-None beyond the Python 3 standard library. The project pins Python 3.15
-(`requires-python` in `pyproject.toml`), which is what CI and the Pi run.
+None beyond the Python 3 standard library. The Python version (3.15.3) is
+pinned in `.tool-versions` and installed with [mise](https://mise.jdx.dev/)
+(asdf reads the same file); CI and the Pi run that version. uv runs everything
+on it but never installs Python itself. Run `mise install` once in the repo,
+then `uv run python src/server.py`. See
+[docs/deployment.md](docs/deployment.md#python-version).
 
 The UI font, [Inter](https://rsms.me/inter/) 4.1, is bundled in
 `src/public/fonts/` under the SIL Open Font License (`Inter-OFL.txt`), so the

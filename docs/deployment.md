@@ -73,6 +73,12 @@ sudo systemctl restart dashboard.service
 journalctl -u dashboard.service -f
 ```
 
+If the service keeps restarting, `journalctl -u dashboard.service -n 50` shows
+why. `status=203/EXEC` means a path in `ExecStart` doesn't exist (check
+`command -v mise` and `ls /home/pi/.local/bin/uv`). `No interpreter found for
+Python` means mise hasn't installed the pinned Python yet: run `mise install`
+in the repo as `pi`.
+
 ---
 
 ## Python version
@@ -92,12 +98,21 @@ installs Python and uv does everything else (the venv, running the server):
 On first start uv creates `.venv/` in the repo (gitignored). The project has no
 dependencies; the venv only fixes the interpreter.
 
-Both tools must be installed for the `pi` user (the service's `User=`):
-mise at `/usr/bin/mise` (installed with apt; see
-[mise's install docs](https://mise.jdx.dev/installing-mise.html)) and uv at
-`/home/pi/.local/bin/uv`, version 0.8 or newer. If mise is somewhere else, use
-that path in `ExecStart`; `update-dashboard.sh` finds it on `PATH`, falling back
-to `/home/pi/.local/bin/mise`.
+The Pi needs both tools:
+
+- **mise** at `/usr/bin/mise`, installed with apt from mise's own package
+  repository. Add the repository first, following the apt steps in
+  [mise's install docs](https://mise.jdx.dev/installing-mise.html#apt).
+  If mise is installed somewhere else (the `curl https://mise.run | sh`
+  installer uses `/home/pi/.local/bin/mise`), put that path in `ExecStart`.
+  `update-dashboard.sh` finds mise on `PATH` and falls back to
+  `/home/pi/.local/bin/mise`, so it works with either.
+- **uv** at `/home/pi/.local/bin/uv`, version 0.8 or newer, installed for the
+  `pi` user.
+
+Run `mise install` as `pi`, without `sudo`. mise keeps the Python versions in
+`pi`'s home folder (`~/.local/share/mise`), and the service runs as `pi`, so
+it only finds them there.
 
 `update-dashboard.sh` runs `mise install` before each restart and deletes
 `.venv/` when its Python no longer matches `.tool-versions` (uv rebuilds it on
@@ -111,14 +126,22 @@ take noticeably longer.
 **Migrating from a uv-managed Python** (one time, on the Pi):
 
 ```bash
-sudo apt install mise                 # after adding mise's apt repo (see above)
+# 1. Install mise (add its apt repo first; see above)
+sudo apt install mise
+
+# 2. Get the new code and install the pinned Python (as pi, not sudo)
 cd /home/pi/temp/sandbox/Pi-dashboard
 git pull
 mise install
-rm -rf .venv
-sudoedit /etc/systemd/system/dashboard.service   # ExecStart → the mise exec form above
+rm -rf .venv          # was built on uv's Python; uv rebuilds it on mise's
+
+# 3. Run the service through mise
+sudo sed -i 's|^ExecStart=/home/pi/.local/bin/uv run|ExecStart=/usr/bin/mise exec -- /home/pi/.local/bin/uv run|' \
+  /etc/systemd/system/dashboard.service
+grep ExecStart /etc/systemd/system/dashboard.service   # should show "mise exec"
 sudo systemctl daemon-reload
 sudo systemctl restart dashboard.service
+systemctl status dashboard.service --no-pager          # should be "active (running)"
 ```
 
 The old uv-managed Pythons can be removed with `uv python uninstall --all` if
