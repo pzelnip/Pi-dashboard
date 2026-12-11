@@ -28,8 +28,9 @@ class ParsePublishedDateTests(unittest.TestCase):
         self.assertIsNone(d.tzinfo)
 
     def test_iso8601_date_with_fractional_seconds(self):
-        # natemeyvis.com's feed: unparsed, its newest posts sorted last and
-        # an older parseable one got the whole feed hidden as stale.
+        # Fractional-second ISO 8601 timestamps: unparsed, the newest posts
+        # sorted last and an older parseable one could get the feed hidden
+        # as stale.
         d = _parse_published_date("2026-11-08T19:39:08.960920+00:00")
         self.assertEqual(d, dt.datetime(2026, 11, 8, 19, 39, 8, 960920))
 
