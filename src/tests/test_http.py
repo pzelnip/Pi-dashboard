@@ -114,6 +114,31 @@ class RoutingTests(_ServerTestCase):
         self.assertIsNone(rss["https://example.com/down"]["articles"])
         self.assertEqual(rss["https://example.com/down"]["shown"], 0)
 
+    def test_calendar_all_sources_failed_is_an_error_without_urls(self):
+        urls = ["https://cal.example.com/secret-token-1.ics",
+                "https://cal.example.com/secret-token-2.ics"]
+        with patch.object(server, "load_config", return_value={"calendar": {"urls": urls}}), \
+                patch.object(server, "fetch_calendar", return_value=([], 2)):
+            status, _, body = self._get("/api/calendar")
+
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        self.assertEqual(payload, {"error": "calendar unavailable (2 of 2 sources failed)"})
+        self.assertNotIn("secret-token", body.decode())
+
+    def test_calendar_partial_failure_reports_failed_sources(self):
+        urls = ["https://a.example.com/a.ics", "https://b.example.com/b.ics"]
+        events = [{"summary": "x", "start": "2026-05-01", "end": "2026-05-02",
+                   "allDay": True, "source": 1}]
+        with patch.object(server, "load_config", return_value={"calendar": {"urls": urls}}), \
+                patch.object(server, "fetch_calendar", return_value=(events, 1)):
+            status, _, body = self._get("/api/calendar")
+
+        payload = json.loads(body)
+        self.assertTrue(payload["enabled"])
+        self.assertEqual(payload["events"], events)
+        self.assertEqual(payload["failedSources"], 1)
+
     def test_unknown_path_falls_through_to_static(self):
         status, _, _ = self._get("/no-such-file.txt")
 

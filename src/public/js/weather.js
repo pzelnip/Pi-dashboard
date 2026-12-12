@@ -283,8 +283,13 @@ function renderCalendar(data) {
     el.innerHTML = `<div class="cal-empty cal-empty-error"><span class="cal-empty-icon">⚠️</span><span>${escapeHtml(data.error)}</span></div>`;
     return;
   }
+  // Some (not all) calendars failed: say so rather than imply they're empty.
+  const failed = data.failedSources || 0;
+  const note = failed > 0
+    ? `<div class="cal-note">${failed} calendar${failed === 1 ? "" : "s"} unavailable</div>`
+    : "";
   if (!data.events || !data.events.length) {
-    el.innerHTML = '<div class="cal-empty"><span class="cal-empty-icon">🗓️</span><span>No events today</span></div>';
+    el.innerHTML = `<div class="cal-empty"><span class="cal-empty-icon">🗓️</span><span>No events today</span>${note}</div>`;
     return;
   }
 
@@ -299,7 +304,7 @@ function renderCalendar(data) {
       <span class="cal-title">${escapeHtml(ev.summary)}</span>
       <span class="cal-time">${escapeHtml(timeLabel)}</span>
     </div>`;
-  }).join("")}</div>`;
+  }).join("")}${note}</div>`;
 }
 
 async function refreshCalendar() {

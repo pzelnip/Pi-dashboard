@@ -525,7 +525,13 @@ def _validate_ics(raw: bytes) -> None:
         raise ValueError("no BEGIN:VCALENDAR")
 
 
-def fetch_calendar(urls: list[str]) -> list[dict]:
+def fetch_calendar(urls: list[str]) -> tuple[list[dict], int]:
+    """Today's events from every URL, plus how many sources failed.
+
+    A source fails only when ``fetch_cached`` raised, i.e. there was no usable
+    body at all; a stale body served as a fallback, or a valid calendar with
+    nothing on today, counts as a success.
+    """
     today = dt.date.today()
 
     def fetch_one(indexed):
@@ -538,9 +544,11 @@ def fetch_calendar(urls: list[str]) -> list[dict]:
             return None
 
     all_events: list[dict] = []
+    failed_sources = 0
     # Fetched concurrently so one slow calendar doesn't hold up the others.
     for idx, raw in enumerate(fetch_many(fetch_one, enumerate(urls))):
         if raw is None:
+            failed_sources += 1
             continue
         text = raw.decode("utf-8", errors="replace")
         for ev in events_on(parse_ics(text), today):
@@ -558,4 +566,4 @@ def fetch_calendar(urls: list[str]) -> list[dict]:
 
     # All-day first, then by start time.
     all_events.sort(key=lambda e: (not e["allDay"], e["start"]))
-    return all_events
+    return all_events, failed_sources

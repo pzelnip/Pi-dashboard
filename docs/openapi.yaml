@@ -275,6 +275,12 @@ paths:
         `{enabled: false, events: []}` when no calendar URLs are configured —
         the frontend uses this to suppress the calendar view entirely.
 
+        A source whose fetch failed with no cached copy to fall back on is
+        counted in `failedSources`. When every source failed the response is
+        the error envelope `{error: "calendar unavailable (N of N sources
+        failed)"}` instead, so the view doesn't claim there are no events.
+        Neither carries the (secret) calendar URLs.
+
         Recurring events (RRULE) are expanded to the instances that overlap
         today, with `start`/`end` moved to that instance. EXDATEs, RECURRENCE-ID
         overrides and `STATUS:CANCELLED` are honoured; a series using an
@@ -931,6 +937,12 @@ components:
         enabled:
           type: boolean
           description: True iff at least one calendar URL is configured.
+        failedSources:
+          type: integer
+          minimum: 0
+          description: >-
+            Number of configured calendars that couldn't be fetched (and had no
+            cached copy). Present whenever `enabled` is true; `0` normally.
         date:
           type: string
           format: date

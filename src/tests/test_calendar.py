@@ -389,6 +389,44 @@ class RecurrenceTests(unittest.TestCase):
         self.assertLess(spy.call_count, 10)
 
 
+class FetchCalendarTests(unittest.TestCase):
+    EMPTY = b"BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n"
+
+    def _fetch(self, bodies: dict):
+        def fake_fetch_cached(url, **kwargs):
+            body = bodies[url]
+            if isinstance(body, Exception):
+                raise body
+            return body
+
+        with mock.patch.object(calendar_parser, "fetch_cached", side_effect=fake_fetch_cached), \
+                redirect_stderr(io.StringIO()):
+            return calendar_parser.fetch_calendar(list(bodies))
+
+    def test_every_source_failing_is_counted(self):
+        events, failed = self._fetch({"https://a/x.ics": OSError("down"),
+                                      "https://b/y.ics": ValueError("bad")})
+
+        self.assertEqual(events, [])
+        self.assertEqual(failed, 2)
+
+    def test_one_failing_source_keeps_the_others(self):
+        today = dt.date.today().strftime("%Y%m%d")
+        good = _cal("UID:a", "SUMMARY:Today", f"DTSTART;VALUE=DATE:{today}").encode()
+
+        events, failed = self._fetch({"https://a/x.ics": OSError("down"),
+                                      "https://b/y.ics": good})
+
+        self.assertEqual([e["summary"] for e in events], ["Today"])
+        self.assertEqual(events[0]["source"], 1)
+        self.assertEqual(failed, 1)
+
+    def test_valid_empty_calendar_is_not_a_failure(self):
+        events, failed = self._fetch({"https://a/x.ics": self.EMPTY})
+
+        self.assertEqual((events, failed), ([], 0))
+
+
 class EventOccursTodayTests(unittest.TestCase):
     def setUp(self):
         self.today = dt.date(2026, 5, 1)

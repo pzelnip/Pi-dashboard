@@ -493,11 +493,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
             )
             return
         try:
-            events = fetch_calendar(cal_urls)
+            events, failed = fetch_calendar(cal_urls)
+            if failed == len(cal_urls):
+                # Counts only: calendar URLs carry secret tokens.
+                n = len(cal_urls)
+                self._send_error_json(f"calendar unavailable ({n} of {n} sources failed)")
+                return
             self._send_json(
                 {
                     "enabled": True,
                     "events": events,
+                    "failedSources": failed,
                     "date": dt.date.today().isoformat(),
                 }
             )

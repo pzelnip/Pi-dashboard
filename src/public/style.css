@@ -1086,6 +1086,12 @@ a.wx-link:focus-visible {
 }
 .cal-empty-icon { font-size: 2.6em; opacity: 0.75; }
 .cal-empty-error { color: var(--live); }
+.cal-note {
+  margin-top: 8px;
+  text-align: center;
+  font-size: 0.8em;
+  color: var(--text-dim);
+}
 
 /* ---------- RSS ---------- */
 
