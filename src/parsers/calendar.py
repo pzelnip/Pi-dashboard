@@ -141,7 +141,21 @@ def _event_occurs_today(ev: dict, today: dt.date) -> bool:
     if ev.get("allDay"):
         # DTEND is exclusive for all-day per RFC 5545
         return start_d <= today < end_d if end_d > start_d else start_d == today
-    return start_d <= today <= end_d
+    return _timed_overlaps_day(start, end, today)
+
+
+def _timed_overlaps_day(start: dt.datetime, end: dt.datetime, day: dt.date) -> bool:
+    """True if the timed span [start, end) overlaps ``day``.
+
+    A timed DTEND is exclusive, so an event ending exactly at midnight does
+    not spill into the next day. A zero-length event (or one with no DTEND)
+    occurs on the day its start falls on.
+    """
+    day_start = dt.datetime.combine(day, dt.time.min)
+    day_end = day_start + dt.timedelta(days=1)
+    if end == start:
+        return day_start <= start < day_end
+    return start < day_end and end > day_start
 
 
 def _redact_url(url: str) -> str:

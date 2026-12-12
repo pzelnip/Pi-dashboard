@@ -147,6 +147,38 @@ class EventOccursTodayTests(unittest.TestCase):
 
         self.assertTrue(calendar_parser._event_occurs_today(ev, self.today))
 
+    def _timed(self, start, end=None):
+        ev = {"start": start, "allDay": False, "summary": "x"}
+        if end is not None:
+            ev["end"] = end
+        return ev
+
+    def test_timed_event_ending_at_midnight_excluded_next_day(self):
+        ev = self._timed(dt.datetime(2026, 4, 30, 22, 0), dt.datetime(2026, 5, 1, 0, 0))
+
+        self.assertFalse(calendar_parser._event_occurs_today(ev, self.today))
+
+    def test_timed_event_ending_after_midnight_included(self):
+        ev = self._timed(dt.datetime(2026, 4, 30, 22, 0), dt.datetime(2026, 5, 1, 0, 30))
+
+        self.assertTrue(calendar_parser._event_occurs_today(ev, self.today))
+
+    def test_zero_length_timed_event_today_included(self):
+        ev = self._timed(dt.datetime(2026, 5, 1, 9, 0))
+
+        self.assertTrue(calendar_parser._event_occurs_today(ev, self.today))
+
+    def test_zero_length_timed_event_at_midnight_today_included(self):
+        start = dt.datetime(2026, 5, 1, 0, 0)
+        ev = self._timed(start, start)
+
+        self.assertTrue(calendar_parser._event_occurs_today(ev, self.today))
+
+    def test_zero_length_timed_event_at_midnight_tomorrow_excluded(self):
+        ev = self._timed(dt.datetime(2026, 5, 2, 0, 0))
+
+        self.assertFalse(calendar_parser._event_occurs_today(ev, self.today))
+
     def test_future_event_excluded(self):
         ev = {
             "start": dt.date(2026, 6, 1),
