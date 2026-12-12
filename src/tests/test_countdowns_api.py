@@ -192,5 +192,56 @@ class UpdateCountdownsTests(unittest.TestCase):
         self.assertEqual(titles, ["A", "B", "Xmas"])
 
 
+class EditCollisionTests(unittest.TestCase):
+    A = {"date": "2026-12-25", "title": "Xmas"}
+    B = {"date": "2027-01-01", "title": "NY"}
+
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmpdir.cleanup)
+        cfg_path = os.path.join(self._tmpdir.name, "config.json")
+        self._local_path = os.path.join(self._tmpdir.name, "config.local.json")
+        with open(cfg_path, "w") as f:
+            json.dump({"countdowns": []}, f)
+        with open(self._local_path, "w") as f:
+            json.dump({"countdowns": [self.A, self.B]}, f)
+        patch.object(config, "CONFIG_PATH", cfg_path).start()
+        patch.object(config, "LOCAL_CONFIG_PATH", self._local_path).start()
+        self.addCleanup(patch.stopall)
+
+    def _put(self, payload):
+        body = json.dumps(payload).encode()
+        handler = _fake_handler(self, {"Content-Length": str(len(body))}, body)
+        handler._handle_edit_countdown()
+        [reply] = handler.replies
+        return reply
+
+    def _stored(self):
+        with open(self._local_path) as f:
+            return json.load(f)["countdowns"]
+
+    def test_edit_onto_another_entry_is_rejected(self):
+        reply = self._put({"oldDate": self.A["date"], "oldTitle": self.A["title"],
+                           "newDate": self.B["date"], "newTitle": self.B["title"]})
+
+        self.assertEqual(reply, {"error": "countdown already exists"})
+        self.assertEqual(self._stored(), [self.A, self.B])
+
+    def test_edit_to_own_identity_with_new_icon_succeeds(self):
+        reply = self._put({"oldDate": self.A["date"], "oldTitle": self.A["title"],
+                           "newDate": self.A["date"], "newTitle": self.A["title"],
+                           "newIcon": "🎄"})
+
+        self.assertTrue(reply["ok"])
+        self.assertEqual(self._stored(), [dict(self.A, icon="🎄"), self.B])
+
+    def test_edit_validation_reports_new_date_field(self):
+        reply = self._put({"oldDate": self.A["date"], "oldTitle": self.A["title"],
+                           "newDate": "soon", "newTitle": "x"})
+
+        self.assertEqual(reply,
+                         {"error": "newDate must be in YYYY-MM-DD or MM-DD (annual) format"})
+
+
 if __name__ == "__main__":
     unittest.main()

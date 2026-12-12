@@ -70,7 +70,7 @@ Notable knobs the frontend reads from `config.json` via `/api/config`:
 
 ## Architecture
 
-### Server (`src/server.py`, ~660 lines + `cache.py`, `config.py` and `parsers/`)
+### Server (`src/server.py`, ~650 lines + `cache.py`, `config.py`, `countdowns.py` and `parsers/`)
 
 Python 3 stdlib server. Three concerns are layered:
 
@@ -80,7 +80,7 @@ Python 3 stdlib server. Three concerns are layered:
 
    The NHL handler does *not* call `/schedule/now` upstream. That endpoint lags the calendar rollover (still returns yesterday's slate hours into the user's morning), so `fetch_nhl` always anchors on the Pi's local date and hits `/schedule/<YYYY-MM-DD>` instead. Each such page covers seven days, so `games_on` reads every date from a page anchored on yesterday ± whole weeks: one page answers yesterday through today+5, and the off-season look-back/look-ahead costs at most two more. `nhl_overview` builds the `{today, yesterday, hasLiveToday, offSeason, deepOffSeason, seasonStart, openingNight}` envelope; the frontend rotates between the two views when no live game is in progress, and pins to today only when one is. If you "fix" `fetch_nhl` to use `/schedule/now`, you will reintroduce a real bug.
 
-3. **HTTP handler** (`DashboardHandler`): `do_GET` answers `/api/version` first (before config loads, so a broken config can't stop auto-update), then dispatches `/api/*` through the `_GET_ROUTES` table to one `_get_<name>(self, cfg, query)` method per endpoint — add new GET endpoints there. Everything else falls through to a sandboxed static-file server (the path is `realpath`'d and must stay inside `public/`). Countdown edits go through `config.update_countdowns`, which holds the local-config lock across the whole read-modify-write. Errors are returned as HTTP 200 with `{error: "..."}` so the frontend can render an inline message without losing what's on screen — the actual stale-data fallback happens transparently in `fetch_cached`.
+3. **HTTP handler** (`DashboardHandler`): `do_GET` answers `/api/version` first (before config loads, so a broken config can't stop auto-update), then dispatches `/api/*` through the `_GET_ROUTES` table to one `_get_<name>(self, cfg, query)` method per endpoint — add new GET endpoints there. Everything else falls through to a sandboxed static-file server (the path is `realpath`'d and must stay inside `public/`). Countdown validation, ordering and the add/edit/delete list changes live in `countdowns.py` (edit and add both refuse a `(date, title)` that another entry already has, since that pair is the entry's identity); the handlers only read the body and apply the change through `config.update_countdowns`, which holds the local-config lock across the whole read-modify-write. Errors are returned as HTTP 200 with `{error: "..."}` so the frontend can render an inline message without losing what's on screen — the actual stale-data fallback happens transparently in `fetch_cached`.
 
 `/api/time` returns the server's clock and UTC offset (plus any offset change in the next two days); the clock view renders from it, so every browser shows the Pi's time rather than its own.
 

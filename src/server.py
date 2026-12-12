@@ -4,6 +4,7 @@
 This file is the entry point and HTTP routing layer. The real work lives in:
   - cache.py          — in-memory TTL cache with stale-on-failure fallback
   - config.py         — config.json + config.local.json overlay
+  - countdowns.py     — countdown validation, ordering and add/edit/delete
   - sysinfo.py        — host load / memory / temperature for /api/debug
   - parsers/nhl.py    — NHL schedule
   - parsers/weather.py — Open-Meteo
@@ -15,7 +16,6 @@ import json
 import mimetypes
 import os
 import platform
-import re
 import subprocess
 import sys
 import threading
@@ -25,6 +25,7 @@ import datetime as dt
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cache
+import countdowns
 from config import (
     HERE,
     background_settings,
@@ -109,63 +110,6 @@ def pi_time(now: float | None = None) -> dict:
             break
     return {"now": round(now * 1000), "offsetMinutes": offset // 60,
             "nextChange": next_change}
-
-
-# ---------- Countdown date validation ----------
-
-
-_ANNUAL_DATE_RE = re.compile(r"\d{2}-\d{2}")
-
-
-def _valid_countdown_date(date_str: str) -> bool:
-    """Validate a countdown date: YYYY-MM-DD or MM-DD (annual)."""
-    # Annual format: MM-DD
-    if _ANNUAL_DATE_RE.fullmatch(date_str):
-        month, day = int(date_str[:2]), int(date_str[3:5])
-        if not (1 <= month <= 12):
-            return False
-        # Allow Feb 29 for leap-day annual events; the frontend resolves to
-        # the next year where the date is valid.
-        max_days = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-        return 1 <= day <= max_days[month - 1]
-    # Standard format: YYYY-MM-DD
-    try:
-        dt.date.fromisoformat(date_str)
-        return True
-    except ValueError:
-        return False
-
-
-# Cap on the stored icon length. An emoji can span several code points (skin
-# tone / ZWJ sequences, regional-indicator flags), so this is deliberately
-# generous while still rejecting anything that's clearly not a single glyph.
-_MAX_ICON_LEN = 8
-
-
-def _clean_countdown_icon(raw) -> str:
-    """Normalise a user-supplied icon to a stored value.
-
-    Returns the stripped icon string, or "" when absent/blank so callers can
-    simply omit the key and let the frontend fall back to the default glyph.
-    """
-    if not isinstance(raw, str):
-        return ""
-    return raw.strip()
-
-
-def _countdown_sort_key(c: dict[str, str]) -> tuple[int, str]:
-    """Sort key: annual (MM-DD) events first in ascending order, then full
-    dates (YYYY-MM-DD) in ascending order.
-
-    Entries with missing or invalid ``date`` values are placed in the
-    full-date group and sorted lexicographically among them (effectively
-    last, since valid YYYY-MM-DD strings sort before empty/malformed ones
-    only if shorter).
-    """
-    date = c.get("date", "")
-    if _ANNUAL_DATE_RE.fullmatch(date):
-        return (0, date)
-    return (1, date)
 
 
 # ---------- HTTP handler ----------
@@ -521,7 +465,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def _get_countdowns(self, cfg, query):
         # The effective (merged) list for the debug UI: the same one the
         # dashboard shows, since a local list replaces the base one.
-        effective = sorted(cfg.get("countdowns", []) or [], key=_countdown_sort_key)
+        effective = sorted(cfg.get("countdowns", []) or [], key=countdowns.sort_key)
         self._send_json({"countdowns": effective})
 
     # GET /api/* path -> handler(self, cfg, query); anything else is a static
@@ -641,31 +585,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not date_str or not title:
             self._send_error_json("both 'date' (YYYY-MM-DD or MM-DD) and 'title' are required")
             return
-        # Validate date format: YYYY-MM-DD or MM-DD (annual)
-        if not _valid_countdown_date(date_str):
-            self._send_error_json(
-                "date must be in YYYY-MM-DD or MM-DD (annual) format"
-            )
+        try:
+            entry = countdowns.validate_entry(date_str, title, data.get("icon"))
+        except ValueError as e:
+            self._send_error_json(str(e))
             return
-        if len(title) > 100:
-            self._send_error_json("title must be 100 characters or fewer")
-            return
-        icon = _clean_countdown_icon(data.get("icon"))
-        if len(icon) > _MAX_ICON_LEN:
-            self._send_error_json(f"icon must be {_MAX_ICON_LEN} characters or fewer")
-            return
-
-        new_entry = {"date": date_str, "title": title}
-        if icon:
-            new_entry["icon"] = icon
-
-        def add(countdowns):
-            # Avoid exact duplicates
-            if any(c.get("date") == date_str and c.get("title") == title for c in countdowns):
-                raise ValueError("countdown already exists")
-            return sorted(countdowns + [new_entry], key=_countdown_sort_key)
-
-        self._save_countdowns(add)
+        self._save_countdowns(countdowns.add(entry))
 
     def _handle_delete_countdown(self):
         data = self._read_json_object()
@@ -676,15 +601,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not date_str or not title:
             self._send_error_json("both 'date' and 'title' are required")
             return
-
-        def delete(countdowns):
-            new_list = [c for c in countdowns
-                        if not (c.get("date") == date_str and c.get("title") == title)]
-            if len(new_list) == len(countdowns):
-                raise ValueError("countdown not found")
-            return new_list
-
-        self._save_countdowns(delete)
+        self._save_countdowns(countdowns.delete(date_str, title))
 
     def _handle_edit_countdown(self):
         data = self._read_json_object()
@@ -697,41 +614,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not old_date or not old_title or not new_date or not new_title:
             self._send_error_json("oldDate, oldTitle, newDate, and newTitle are all required")
             return
-        if not _valid_countdown_date(new_date):
-            self._send_error_json(
-                "newDate must be in YYYY-MM-DD or MM-DD (annual) format"
-            )
+        try:
+            entry = countdowns.validate_entry(new_date, new_title, data.get("newIcon"),
+                                              date_field="newDate")
+        except ValueError as e:
+            self._send_error_json(str(e))
             return
-        if len(new_title) > 100:
-            self._send_error_json("title must be 100 characters or fewer")
-            return
-        new_icon = _clean_countdown_icon(data.get("newIcon"))
-        if len(new_icon) > _MAX_ICON_LEN:
-            self._send_error_json(f"icon must be {_MAX_ICON_LEN} characters or fewer")
-            return
-
-        def edit(countdowns):
-            for i, c in enumerate(countdowns):
-                if c.get("date") == old_date and c.get("title") == old_title:
-                    entry = {"date": new_date, "title": new_title}
-                    # Empty icon clears any previous one (revert to default glyph).
-                    if new_icon:
-                        entry["icon"] = new_icon
-                    countdowns[i] = entry
-                    return sorted(countdowns, key=_countdown_sort_key)
-            raise ValueError("original countdown not found")
-
-        self._save_countdowns(edit)
+        self._save_countdowns(countdowns.edit(old_date, old_title, entry))
 
     def _save_countdowns(self, change):
         """Apply a countdown change via config.update_countdowns and reply with
         the new list, or with the change's ValueError as an inline error."""
         try:
-            countdowns = update_countdowns(change)
+            saved = update_countdowns(change)
         except ValueError as e:
             self._send_error_json(str(e))
             return
-        self._send_json({"ok": True, "countdowns": countdowns})
+        self._send_json({"ok": True, "countdowns": saved})
 
 
 def main():
