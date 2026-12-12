@@ -334,9 +334,9 @@ class StaleWhileRevalidateTests(unittest.TestCase):
             release.wait(5)
             return _FakeResponse(b"new")
 
+        urls = [f"https://example.com/slow-{i}" for i in range(8)]
         with patch("urllib.request.urlopen", side_effect=slow_open):
-            for i in range(8):
-                url = f"https://example.com/slow-{i}"
+            for url in urls:
                 with cache._cache_lock:
                     cache._cache[url] = (time.time() - 10, b"old")
                 cache.fetch_cached(url, 60, stale_while_revalidate=True)
@@ -344,6 +344,10 @@ class StaleWhileRevalidateTests(unittest.TestCase):
             t = threading.Thread(target=lambda: done.append(cache.fetch_many(lambda x: x * 2, [1, 2, 3])))
             t.start()
             t.join(1)
+            # Let every queued refresh finish while urlopen is still mocked;
+            # otherwise the ones still queued go out to the real network.
+            release.set()
+            self._wait_until(lambda: all(cache._cache[u][1] == b"new" for u in urls))
 
         self.assertEqual(done, [[2, 4, 6]])
 
