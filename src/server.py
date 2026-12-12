@@ -18,7 +18,6 @@ import os
 import platform
 import subprocess
 import sys
-import threading
 import time
 import urllib.parse
 import datetime as dt
@@ -80,9 +79,9 @@ VERSION = _current_version()
 LATEST_COMMIT_AT, LATEST_COMMIT_SUBJECT = _latest_commit()
 SERVER_STARTED_AT = time.time()
 
-# Held while update-dashboard.sh is running so concurrent POST /api/update
-# requests don't fan out into multiple git pull / restart attempts.
-_update_lock = threading.Lock()
+# Concurrent runs (two clicks, or a click during the cron run) are serialised
+# by update-dashboard.sh itself: it takes an flock on .update.lock and a second
+# run exits without doing anything.
 UPDATE_LOG_PATH = os.path.join(REPO_ROOT, "update.log")
 UPDATE_SCRIPT_PATH = os.path.join(REPO_ROOT, "update-dashboard.sh")
 
@@ -503,9 +502,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_error_json(f"update script not found at {UPDATE_SCRIPT_PATH}")
             return
 
-        if not _update_lock.acquire(blocking=False):
-            self._send_error_json("update already running")
-            return
         try:
             # Detached so the script can outlive this request — its
             # systemctl restart will kill us mid-flight, which is fine. The
@@ -520,14 +516,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_json({"started": True})
         except Exception as e:
             self._send_error_json(f"failed to start update: {e}")
-        finally:
-            # Release immediately — Popen returns as soon as the child
-            # forks, so the lock would otherwise just be held for the
-            # ~milliseconds of subprocess startup. The script's own pid
-            # file or systemd state is the real concurrency boundary,
-            # and update-dashboard.sh is idempotent (it no-ops when
-            # already at HEAD).
-            _update_lock.release()
 
     def do_DELETE(self):
         parsed = urllib.parse.urlparse(self.path)

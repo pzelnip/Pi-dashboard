@@ -9,3 +9,4 @@ src/config.local.json
 .vscode/tasks.json
 pi-shots/
 .venv/
+.update.lock

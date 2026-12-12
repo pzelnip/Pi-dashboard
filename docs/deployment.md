@@ -157,7 +157,15 @@ Fetches `origin/main` and, if it's ahead (or with `--force`, which the
 dashboard's "Force update" button passes), fast-forwards, runs `mise install`
 for the Python in `.tool-versions`, deletes `.venv/` if it was built on a
 different Python version, and restarts the service. It then waits up to ten
-seconds for `/api/version` to answer.
+seconds for `/api/version` to answer, on `$DASHBOARD_PORT` (default 8080).
+
+The script acts on the clone it lives in, so the repo path isn't hard-coded;
+set `REPO_DIR` to point it elsewhere. It takes an `flock` on `.update.lock`
+in the repo (so it needs `flock`, from util-linux, which Raspberry Pi OS
+ships), and a run that starts while another is in progress — cron firing
+during a "Force update", or two clicks — logs "update already running,
+skipping" and exits 0. The button still reports the update as started; the
+run already in progress does the restart and the page reloads as usual.
 
 ---
 

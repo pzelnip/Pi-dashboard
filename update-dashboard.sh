@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_DIR="/home/pi/temp/sandbox/Pi-dashboard"
+# The clone this script lives in, unless overridden.
+REPO_DIR="${REPO_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+# The systemd unit sets DASHBOARD_PORT when it isn't the default (and the
+# "Force update" button passes the server's environment on); cron inherits
+# nothing, so the stock setup falls back to 8080.
+PORT="${DASHBOARD_PORT:-8080}"
 BRANCH="main"
 SERVICE="dashboard.service"
 # mise from apt is /usr/bin/mise, which cron's PATH covers; fall back to the
@@ -15,6 +20,16 @@ MISE="$(command -v mise || echo /home/pi/.local/bin/mise)"
 FORCE=0
 if [ "${1:-}" = "--force" ]; then
   FORCE=1
+fi
+
+# Cron and the "Force update" button can fire together; two concurrent runs
+# would collide on .git/index.lock or restart the service twice. The second
+# run skips rather than waits: the one in progress already restarts the
+# service, and the page's /api/version poll reloads it.
+exec 9>"$REPO_DIR/.update.lock"
+if ! flock -n 9; then
+  echo "[$(date)] update already running, skipping" >&2
+  exit 0
 fi
 
 cd "$REPO_DIR"
@@ -43,7 +58,7 @@ if [ "$LOCAL_REV" != "$REMOTE_REV" ] || [ "$FORCE" = "1" ]; then
   sudo systemctl restart "$SERVICE"
 
   for i in $(seq 1 10); do
-    if curl -fsS http://localhost:8080/api/version > /dev/null 2>&1; then
+    if curl -fsS "http://localhost:$PORT/api/version" > /dev/null 2>&1; then
       echo "[$(date)] dashboard restarted (force=$FORCE), /api/version OK" >&2
       exit 0
     fi
