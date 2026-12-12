@@ -73,25 +73,42 @@ def _ics_unescape(text: str) -> str:
 
 
 def parse_ics(text: str) -> list[dict]:
-    """Parse a minimal subset of RFC 5545. Skips events with RRULE."""
+    """Parse the VEVENTs of a minimal subset of RFC 5545.
+
+    Each event is a dict with ``summary``, ``start``, ``allDay`` and, when
+    present, ``end``, ``uid``, ``status``, ``rrule`` (the raw rule text),
+    ``exdates`` (a set of naive-local values), ``recurrenceId`` and
+    ``unsupported`` (names of recurrence properties we don't evaluate, such as
+    RDATE). Recurrence is evaluated later by ``events_on``.
+    """
     lines = _ics_unfold(text)
     events: list[dict] = []
     current: dict | None = None
-    skipped_recurring = 0
+    nested = 0  # depth of sub-components (VALARM, ...) inside the VEVENT
 
     for line in lines:
         if line == "BEGIN:VEVENT":
             current = {}
+            nested = 0
             continue
         if line == "END:VEVENT":
-            if current is not None and "start" in current and "summary" in current:
-                if current.pop("_recurring", False):
-                    skipped_recurring += 1
-                else:
+            if current is not None:
+                is_override = "recurrenceId" in current and "uid" in current
+                if "start" in current and ("summary" in current or is_override):
+                    events.append(current)
+                elif is_override and current.get("status") == "CANCELLED":
                     events.append(current)
             current = None
             continue
         if current is None:
+            continue
+        if line.startswith("BEGIN:"):
+            nested += 1
+            continue
+        if line.startswith("END:"):
+            nested = max(0, nested - 1)
+            continue
+        if nested:
             continue
 
         # Property line: NAME[;PARAM=VAL;...]:VALUE
@@ -113,15 +130,353 @@ def parse_ics(text: str) -> list[dict]:
                 current["start"], current["allDay"] = _ics_parse_dt(value, params)
             elif name == "DTEND":
                 current["end"], _ = _ics_parse_dt(value, params)
+            elif name == "UID":
+                current["uid"] = value.strip()
+            elif name == "STATUS":
+                current["status"] = value.strip().upper()
             elif name == "RRULE":
-                current["_recurring"] = True
+                current["rrule"] = value.strip()
+            elif name == "EXDATE":
+                exdates = current.setdefault("exdates", set())
+                for item in value.split(","):
+                    if item.strip():
+                        exdates.add(_ics_parse_dt(item.strip(), params)[0])
+            elif name == "RECURRENCE-ID":
+                current["recurrenceId"], _ = _ics_parse_dt(value.strip(), params)
+            elif name in ("RDATE", "EXRULE"):
+                current.setdefault("unsupported", set()).add(name)
         except Exception as e:
             sys.stderr.write(f"[calendar] skipping event due to parse error: {e}\n")
             current = None  # discard this event entirely; END:VEVENT won't append it
 
-    if skipped_recurring:
-        sys.stderr.write(f"[calendar] skipped {skipped_recurring} recurring event(s)\n")
     return events
+
+
+class UnsupportedRule(ValueError):
+    """An RRULE (or companion property) this parser does not evaluate.
+
+    ``parts`` names the offending rule parts, for logging.
+    """
+
+    def __init__(self, *parts: str):
+        super().__init__(", ".join(parts))
+        self.parts = parts
+
+
+_WEEKDAYS = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
+_FREQS = ("DAILY", "WEEKLY", "MONTHLY", "YEARLY")
+_RULE_PARTS = {"FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "BYMONTHDAY", "BYMONTH", "WKST"}
+_MAX_ITERATIONS = 10_000
+
+
+def _parse_rrule(text: str) -> dict:
+    """Split an RRULE value into a dict, raising UnsupportedRule for anything
+    outside the supported subset (see ``_occurrences_overlapping``)."""
+    rule: dict[str, str] = {}
+    for part in text.split(";"):
+        if not part:
+            continue
+        key, sep, val = part.partition("=")
+        key = key.strip().upper()
+        if not sep or not val:
+            raise UnsupportedRule(key or "RRULE")
+        rule[key] = val.strip().upper()
+    unknown = sorted(set(rule) - _RULE_PARTS)
+    if unknown:
+        raise UnsupportedRule(*unknown)
+    freq = rule.get("FREQ")
+    if freq not in _FREQS:
+        raise UnsupportedRule(f"FREQ={freq}" if freq else "FREQ")
+    if rule.get("WKST", "MO") not in ("MO", "SU"):
+        raise UnsupportedRule("WKST")
+    allowed = {
+        "DAILY": set(),
+        "WEEKLY": {"BYDAY"},
+        "MONTHLY": {"BYDAY", "BYMONTHDAY"},
+        "YEARLY": {"BYMONTH", "BYMONTHDAY"},
+    }[freq]
+    extra = sorted({"BYDAY", "BYMONTHDAY", "BYMONTH"} & set(rule) - allowed)
+    if extra:
+        raise UnsupportedRule(*extra)
+    if freq == "MONTHLY" and "BYDAY" in rule and "BYMONTHDAY" in rule:
+        raise UnsupportedRule("BYDAY", "BYMONTHDAY")
+    return rule
+
+
+def _positive_int(rule: dict, key: str, default: int | None) -> int | None:
+    if key not in rule:
+        return default
+    try:
+        n = int(rule[key])
+    except ValueError:
+        raise UnsupportedRule(key) from None
+    if n < 1:
+        raise UnsupportedRule(key)
+    return n
+
+
+def _int_list(text: str, key: str, lo: int, hi: int) -> list[int]:
+    out = []
+    for item in text.split(","):
+        try:
+            n = int(item)
+        except ValueError:
+            raise UnsupportedRule(key) from None
+        if n == 0 or not lo <= n <= hi:
+            raise UnsupportedRule(key)
+        out.append(n)
+    return out
+
+
+def _days_in_month(year: int, month: int) -> int:
+    nxt = dt.date(year + month // 12, month % 12 + 1, 1)
+    return (nxt - dt.timedelta(days=1)).day
+
+
+def _nth_weekday(year: int, month: int, weekday: int, n: int) -> dt.date | None:
+    """The n-th (1-based; negative counts from the end) weekday of a month."""
+    last = _days_in_month(year, month)
+    if n > 0:
+        first = dt.date(year, month, 1)
+        day = 1 + (weekday - first.weekday()) % 7 + 7 * (n - 1)
+    else:
+        last_d = dt.date(year, month, last)
+        day = last - (last_d.weekday() - weekday) % 7 + 7 * (n + 1)
+    return dt.date(year, month, day) if 1 <= day <= last else None
+
+
+def _as_date(value) -> dt.date:
+    return value.date() if isinstance(value, dt.datetime) else value
+
+
+def _period_dates(rule: dict, dstart: dt.date, k: int) -> tuple[dt.date, list[dt.date]]:
+    """(first day of period k, sorted candidate dates in period k)."""
+    freq = rule["FREQ"]
+    n = rule["_interval"]
+    if freq == "DAILY":
+        d = dstart + dt.timedelta(days=n * k)
+        return d, [d]
+    if freq == "WEEKLY":
+        week0 = rule["_week0"]
+        wkst = _WEEKDAYS[rule.get("WKST", "MO")]
+        start = week0 + dt.timedelta(weeks=n * k)
+        days = sorted((wd - wkst) % 7 for wd in rule["_byday"])
+        return start, [start + dt.timedelta(days=off) for off in days]
+    if freq == "MONTHLY":
+        months = dstart.month - 1 + n * k
+        year, month = dstart.year + months // 12, months % 12 + 1
+        last = _days_in_month(year, month)
+        out = set()
+        if rule["_byday_ord"]:
+            for ordinal, wd in rule["_byday_ord"]:
+                d = _nth_weekday(year, month, wd, ordinal)
+                if d:
+                    out.add(d)
+        else:
+            for md in rule["_bymonthday"]:
+                day = md if md > 0 else last + 1 + md
+                if 1 <= day <= last:
+                    out.add(dt.date(year, month, day))
+        return dt.date(year, month, 1), sorted(out)
+    # YEARLY
+    year = dstart.year + n * k
+    start = dt.date(year, 1, 1)
+    if dstart.day > _days_in_month(year, dstart.month):
+        return start, []  # Feb 29 in a non-leap year
+    return start, [dt.date(year, dstart.month, dstart.day)]
+
+
+def _prepare_rule(rule: dict, dstart: dt.date) -> None:
+    """Validate the BY* parts against DTSTART and precompute what
+    ``_period_dates`` needs (stored under underscore keys)."""
+    freq = rule["FREQ"]
+    rule["_interval"] = _positive_int(rule, "INTERVAL", 1)
+    rule["_count"] = _positive_int(rule, "COUNT", None)
+    if freq == "WEEKLY":
+        byday = []
+        for code in rule.get("BYDAY", "").split(",") if "BYDAY" in rule else []:
+            if code not in _WEEKDAYS:
+                raise UnsupportedRule("BYDAY")
+            byday.append(_WEEKDAYS[code])
+        rule["_byday"] = sorted(set(byday)) or [dstart.weekday()]
+        wkst = _WEEKDAYS[rule.get("WKST", "MO")]
+        rule["_week0"] = dstart - dt.timedelta(days=(dstart.weekday() - wkst) % 7)
+    elif freq == "MONTHLY":
+        rule["_byday_ord"] = []
+        rule["_bymonthday"] = [dstart.day]
+        if "BYDAY" in rule:
+            for code in rule["BYDAY"].split(","):
+                wd = _WEEKDAYS.get(code[-2:])
+                try:
+                    ordinal = int(code[:-2])
+                except ValueError:
+                    raise UnsupportedRule("BYDAY") from None
+                if wd is None or ordinal == 0 or not -5 <= ordinal <= 5:
+                    raise UnsupportedRule("BYDAY")
+                rule["_byday_ord"].append((ordinal, wd))
+        elif "BYMONTHDAY" in rule:
+            rule["_bymonthday"] = _int_list(rule["BYMONTHDAY"], "BYMONTHDAY", -31, 31)
+    elif freq == "YEARLY":
+        if "BYMONTH" in rule and _int_list(rule["BYMONTH"], "BYMONTH", 1, 12) != [dstart.month]:
+            raise UnsupportedRule("BYMONTH")
+        if "BYMONTHDAY" in rule and _int_list(
+            rule["BYMONTHDAY"], "BYMONTHDAY", -31, 31
+        ) != [dstart.day]:
+            raise UnsupportedRule("BYMONTHDAY")
+
+
+def _first_period(rule: dict, dstart: dt.date, lookback: dt.date) -> int:
+    """Index of a period starting on or before ``lookback`` and close to it,
+    so a DTSTART years in the past isn't stepped through one period at a time.
+    Only valid without COUNT, which needs every candidate's true index."""
+    if lookback <= dstart:
+        return 0
+    n = rule["_interval"]
+    freq = rule["FREQ"]
+    if freq == "DAILY":
+        periods = (lookback - dstart).days // n
+    elif freq == "WEEKLY":
+        periods = (lookback - rule["_week0"]).days // (7 * n)
+    elif freq == "MONTHLY":
+        periods = ((lookback.year - dstart.year) * 12 + lookback.month - dstart.month) // n
+    else:
+        periods = (lookback.year - dstart.year) // n
+    return max(0, periods)
+
+
+def _occurrences_overlapping(ev: dict, today: dt.date) -> list[dict]:
+    """Instances of the recurring event ``ev`` that overlap ``today``.
+
+    Each is a copy of ``ev`` with ``start``/``end`` moved to the instance.
+    Raises UnsupportedRule for rules outside the supported subset.
+    """
+    if ev.get("unsupported"):
+        raise UnsupportedRule(*sorted(ev["unsupported"]))
+    rule = _parse_rrule(ev["rrule"])
+    start = ev["start"]
+    all_day = bool(ev.get("allDay"))
+    end = ev.get("end", start)
+    duration = end - start
+    dstart = _as_date(start)
+    _prepare_rule(rule, dstart)
+    count = rule["_count"]
+
+    until = None
+    if "UNTIL" in rule:
+        try:
+            until, _ = _ics_parse_dt(rule["UNTIL"], {})
+        except ValueError:
+            raise UnsupportedRule("UNTIL") from None
+
+    def past_until(cand) -> bool:
+        if until is None:
+            return False
+        if all_day or not isinstance(until, dt.datetime):
+            return _as_date(cand) > _as_date(until)
+        return cand > until
+
+    def at(d: dt.date):
+        return d if all_day else dt.datetime.combine(d, start.time())
+
+    tomorrow = today + dt.timedelta(days=1)
+    exdates = ev.get("exdates", set())
+    lookback = today - dt.timedelta(days=max(duration.days, 0) + 1)
+    k = 0 if count else _first_period(rule, dstart, lookback)
+
+    out: list[dict] = []
+    produced = 0
+
+    def consider(cand) -> bool:
+        """Handle one candidate; False once iteration should stop."""
+        nonlocal produced
+        if _as_date(cand) >= tomorrow or past_until(cand):
+            return False
+        produced += 1
+        if cand not in exdates:
+            inst = dict(ev, start=cand, end=cand + duration)
+            if _event_occurs_today(inst, today):
+                out.append(inst)
+        return not (count and produced >= count)
+
+    # DTSTART is always the first instance.
+    if not consider(start):
+        return out
+    for _ in range(_MAX_ITERATIONS):
+        period_start, dates = _period_dates(rule, dstart, k)
+        k += 1
+        if period_start >= tomorrow:
+            return out
+        for d in dates:
+            if d <= dstart:
+                continue  # before (or the same as) DTSTART
+            if not consider(at(d)):
+                return out
+    raise UnsupportedRule("COUNT" if count else "RRULE")
+
+
+def events_on(events: list[dict], today: dt.date) -> list[dict]:
+    """The parsed events (one-offs and recurrence instances) that overlap
+    ``today``, with cancellations, EXDATEs and RECURRENCE-ID overrides
+    applied. Series with unsupported rules are skipped whole and logged."""
+    series: dict[str, list[dict]] = {}
+    for ev in events:
+        if ev.get("rrule") and "recurrenceId" not in ev and ev.get("uid"):
+            series.setdefault(ev["uid"], []).append(ev)
+
+    out: list[dict] = []
+    skipped = 0
+    skipped_parts: set[str] = set()
+    unsupported_uids: set[str] = set()
+
+    # Overrides first: they remove their instance from the series.
+    overrides: list[dict] = []
+    for ev in events:
+        if "recurrenceId" not in ev:
+            continue
+        parents = series.get(ev.get("uid", ""))
+        if parents:
+            for parent in parents:
+                parent.setdefault("exdates", set()).add(ev["recurrenceId"])
+            if "summary" not in ev:
+                ev["summary"] = parents[0].get("summary", "")
+        overrides.append(ev)
+
+    for ev in events:
+        if ev.get("status") == "CANCELLED" or "start" not in ev:
+            continue
+        if "recurrenceId" in ev:
+            continue  # handled after the series, below
+        if not ev.get("rrule"):
+            if ev.get("unsupported"):
+                # RDATE/EXRULE without RRULE still describes a recurrence set.
+                skipped += 1
+                skipped_parts.update(ev["unsupported"])
+                unsupported_uids.add(ev.get("uid", ""))
+                continue
+            if _event_occurs_today(ev, today):
+                out.append(ev)
+            continue
+        try:
+            out.extend(_occurrences_overlapping(ev, today))
+        except UnsupportedRule as e:
+            skipped += 1
+            skipped_parts.update(e.parts)
+            unsupported_uids.add(ev.get("uid", ""))
+
+    for ev in overrides:
+        if ev.get("status") == "CANCELLED" or "start" not in ev:
+            continue
+        if ev.get("uid") in unsupported_uids:
+            continue  # never show part of a series we can't evaluate
+        if _event_occurs_today(ev, today):
+            out.append(ev)
+
+    if skipped:
+        sys.stderr.write(
+            f"[calendar] skipped {skipped} recurring series with unsupported rules: "
+            f"{', '.join(sorted(skipped_parts))}\n"
+        )
+    return out
 
 
 def _event_occurs_today(ev: dict, today: dt.date) -> bool:
@@ -188,9 +543,7 @@ def fetch_calendar(urls: list[str]) -> list[dict]:
         if raw is None:
             continue
         text = raw.decode("utf-8", errors="replace")
-        for ev in parse_ics(text):
-            if not _event_occurs_today(ev, today):
-                continue
+        for ev in events_on(parse_ics(text), today):
             start = ev["start"]
             end = ev.get("end", start)
             all_events.append(

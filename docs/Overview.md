@@ -199,7 +199,14 @@ Source: one or more public iCalendar (`.ics`) URLs (`src/parsers/calendar.py`).
 - TZID-aware: `Z` (UTC) and `TZID=<IANA name>` (e.g. America/Vancouver) are
   resolved via stdlib `zoneinfo` and converted to host-local time. Floating
   / unknown TZIDs fall back to naive parsing with a server-side warning.
-- Recurring events (with `RRULE`) are skipped (logged to stderr).
+- Recurring events (`RRULE`) are expanded to today's instances, shown at
+  today's date and time: `DAILY`, `WEEKLY` (with `BYDAY`, `WKST=MO|SU`),
+  `MONTHLY` (`BYMONTHDAY`, or ordinal `BYDAY` such as `2TU` / `-1FR`) and
+  `YEARLY`, with `INTERVAL`, `COUNT` and `UNTIL`. `EXDATE`s and moved or
+  cancelled single instances (`RECURRENCE-ID` overrides) are honoured, and
+  `STATUS:CANCELLED` events are hidden. A series using anything else
+  (`BYSETPOS`, `RDATE`, `EXRULE`, `FREQ=HOURLY`, …) is skipped whole rather
+  than shown partially, and logged to stderr.
 
 ### Clock view
 

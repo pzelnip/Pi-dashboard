@@ -275,8 +275,11 @@ paths:
         `{enabled: false, events: []}` when no calendar URLs are configured —
         the frontend uses this to suppress the calendar view entirely.
 
-        Recurring events (RRULE) are currently skipped — only one-off events
-        are surfaced.
+        Recurring events (RRULE) are expanded to the instances that overlap
+        today, with `start`/`end` moved to that instance. EXDATEs, RECURRENCE-ID
+        overrides and `STATUS:CANCELLED` are honoured; a series using an
+        unsupported rule part (BYSETPOS, RDATE, EXRULE, sub-daily FREQ, …) is
+        skipped entirely.
       responses:
         "200":
           description: OK or inline error envelope.
