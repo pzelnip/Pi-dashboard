@@ -145,14 +145,14 @@ def rss_feed_report(feeds: list[dict]) -> dict[str, dict]:
     shown: dict[str, int] = {}
     for it in items:
         if not it.get("stale"):  # the synthetic warning isn't an article
-            shown[it["feedName"]] = shown.get(it["feedName"], 0) + 1
+            shown[it["feedUrl"]] = shown.get(it["feedUrl"], 0) + 1
     report = {}
     for feed in feeds:
         s = stats.get(feed["url"]) or {"articles": None, "hidden": False, "newestDays": None}
         report[feed["url"]] = {
             "name": feed.get("name", feed["url"]),
             "articles": s["articles"],
-            "shown": shown.get(feed.get("name", feed["url"]), 0),
+            "shown": shown.get(feed["url"], 0),
             "hidden": s["hidden"],
             "newestDays": s["newestDays"],
         }

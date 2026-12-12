@@ -306,7 +306,7 @@ const SEEN_STORIES_KEY = "dashboard.seenStories";
 const SEEN_STORIES_MAX = 600;
 let _seenStories = null;
 function storyKey(item) {
-  return item.link || `${item.feedName || ""}|${item.title || ""}`;
+  return item.link || `${item.feedUrl || item.feedName || ""}|${item.title || ""}`;
 }
 // Returns the set of keys among `items` that are new, and records them all.
 function takeNewStories(items) {

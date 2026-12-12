@@ -211,7 +211,8 @@ def fetch_rss_aggregated(
     an explicit *max_items* is below the feed count, the guarantee wins.
 
     Each feed entry is ``{"name": ..., "url": ...}``.
-    Returns a flat list of item dicts, each augmented with ``feedName``,
+    Returns a flat list of item dicts, each augmented with ``feedUrl`` (the
+    feed's identity: names are display-only and may repeat), ``feedName``,
     ``feedImage``, and ``ageHours`` (hours since publication, ``None`` when
     the published date is missing/unparseable) so the frontend can display
     per-item source info and an age-tinted background. *now* is injectable
@@ -259,6 +260,7 @@ def fetch_rss_aggregated(
             )
             augmented = {
                 **item,
+                "feedUrl": feed_cfg["url"],
                 "feedName": name,
                 "feedImage": feed_image,
                 "ageHours": age_hours,
@@ -271,36 +273,36 @@ def fetch_rss_aggregated(
     )
 
     # Each feed's first article in the sorted list is its newest; judge
-    # hidden-tier staleness from it and drop the whole feed if so.
+    # hidden-tier staleness from it and drop the whole feed if so. Feeds are
+    # identified by URL throughout: two feeds may share a display name.
     hidden_feeds: set[str] = set()
     newest_days: dict[str, int] = {}
     seen_feeds: set[str] = set()
     for article in all_articles:
-        name = article["feedName"]
-        if name in seen_feeds:
+        feed = article["feedUrl"]
+        if feed in seen_feeds:
             continue
-        seen_feeds.add(name)
+        seen_feeds.add(feed)
         d = _parse_published_date(article.get("published", ""))
         if d == dt.datetime.min:
             continue
         if stats is not None:
-            newest_days[name] = (now - d).days
+            newest_days[feed] = (now - d).days
         if (now - d).days >= hide_days:
-            hidden_feeds.add(name)
-    all_articles = [a for a in all_articles if a["feedName"] not in hidden_feeds]
+            hidden_feeds.add(feed)
+    all_articles = [a for a in all_articles if a["feedUrl"] not in hidden_feeds]
     if stats is not None:
         for feed_cfg in feeds:
-            name = feed_cfg.get("name", feed_cfg["url"])
             entry = stats[feed_cfg["url"]]
-            entry["hidden"] = name in hidden_feeds
-            entry["newestDays"] = newest_days.get(name)
+            entry["hidden"] = feed_cfg["url"] in hidden_feeds
+            entry["newestDays"] = newest_days.get(feed_cfg["url"])
 
     # 3. Each feed's newest article (its first in the sorted list) is guaranteed.
     seen_feeds = set()
     guaranteed: set[int] = set()
     for idx, article in enumerate(all_articles):
-        if article["feedName"] not in seen_feeds:
-            seen_feeds.add(article["feedName"])
+        if article["feedUrl"] not in seen_feeds:
+            seen_feeds.add(article["feedUrl"])
             guaranteed.add(idx)
 
     # 4. Fill the remaining slots by global recency, preserving sorted order.
@@ -318,7 +320,7 @@ def fetch_rss_aggregated(
     # and each group is newest-first.
     groups: dict[str, list[dict]] = {}
     for article in selected:
-        groups.setdefault(article["feedName"], []).append(article)
+        groups.setdefault(article["feedUrl"], []).append(article)
     return [article for group in groups.values() for article in group]
 
 
@@ -370,14 +372,18 @@ def mark_stale_feeds(
     if now is None:
         now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
 
+    # Feeds are keyed by URL (items built without one fall back to the name).
+    def feed_key(it):
+        return it.get("feedUrl") or it["feedName"]
+
     # Newest parseable date per feed.
     newest: dict[str, dt.datetime | None] = {}
     for it in items:
-        name = it["feedName"]
-        prev = newest.setdefault(name, None)
+        key = feed_key(it)
+        prev = newest.setdefault(key, None)
         d = _parse_published_date(it.get("published", ""))
         if d != dt.datetime.min and (prev is None or d > prev):
-            newest[name] = d
+            newest[key] = d
 
     # Find each feed's first and last position up front (without assuming its
     # items are contiguous): a warning goes at the first, and the last
@@ -385,13 +391,13 @@ def mark_stale_feeds(
     first_idx: dict[str, int] = {}
     last_idx: dict[str, int] = {}
     for idx, it in enumerate(items):
-        first_idx.setdefault(it["feedName"], idx)
-        last_idx[it["feedName"]] = idx
+        first_idx.setdefault(feed_key(it), idx)
+        last_idx[feed_key(it)] = idx
 
     result: list[dict] = []
     for idx, it in enumerate(items):
-        name = it["feedName"]
-        feed_newest = newest[name]
+        key = feed_key(it)
+        feed_newest = newest[key]
         if feed_newest is None:
             result.append(it)
             continue
@@ -400,20 +406,21 @@ def mark_stale_feeds(
         if age >= hide_days:
             continue
         if age >= warn_days:
-            if idx == first_idx[name]:
-                result.append(
-                    {
-                        "title": f"WARNING: no new stories in {age} days — feed still active?",
-                        "link": "",
-                        "published": "",
-                        "image": "",
-                        "feedName": name,
-                        "feedImage": it.get("feedImage", ""),
-                        "stale": True,
-                        "staleDays": age,
-                    }
-                )
-            if idx != last_idx[name]:
+            if idx == first_idx[key]:
+                warning = {
+                    "title": f"WARNING: no new stories in {age} days — feed still active?",
+                    "link": "",
+                    "published": "",
+                    "image": "",
+                    "feedName": it["feedName"],
+                    "feedImage": it.get("feedImage", ""),
+                    "stale": True,
+                    "staleDays": age,
+                }
+                if "feedUrl" in it:
+                    warning["feedUrl"] = it["feedUrl"]
+                result.append(warning)
+            if idx != last_idx[key]:
                 result.append({**it, "aged": True})
         elif age >= aged_days:
             result.append({**it, "aged": True})

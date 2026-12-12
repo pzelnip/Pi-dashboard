@@ -928,6 +928,10 @@ components:
         image:
           type: string
           description: Best-effort thumbnail (media namespace, image enclosure, or first `<img>` in description).
+        feedUrl:
+          type: string
+          format: uri
+          description: Configured URL of the item's feed — its identity (display names may repeat). Also set on the synthetic stale-feed warning item.
         feedName:
           type: string
           description: Configured display name of the item's feed.

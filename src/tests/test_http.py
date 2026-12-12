@@ -153,6 +153,28 @@ class RoutingTests(_ServerTestCase):
         self.assertNotIn("error", json.loads(weather_body))
         self.assertEqual(json.loads(debug_body)["localConfigError"], "Expecting value")
 
+    def test_debug_counts_shown_per_url_for_feeds_sharing_a_name(self):
+        cfg = {"rss": [{"name": "News", "url": "https://example.com/one"},
+                       {"name": "News", "url": "https://example.com/two"}]}
+        now = dt.datetime.now(dt.timezone.utc)
+
+        def articles(prefix, n):
+            return ("", [{"title": f"{prefix}{i}", "link": "", "image": "",
+                          "published": (now - dt.timedelta(hours=i)).isoformat()}
+                         for i in range(n)])
+
+        feeds = {"https://example.com/one": articles("a", 10),
+                 "https://example.com/two": articles("b", 1)}
+        with patch.object(server, "load_config", return_value=cfg), \
+                patch.object(server, "system_health", return_value={}), \
+                patch("parsers.rss.fetch_rss", side_effect=lambda url, limit=4: feeds[url]):
+            _, _, body = self._get("/api/debug")
+
+        rss = {e["url"]: e["rss"] for e in json.loads(body)["cache"] if "rss" in e}
+        # 2 feeds x 4 = 8 slots: "two" keeps its guaranteed one, "one" the rest.
+        self.assertEqual(rss["https://example.com/one"]["shown"], 7)
+        self.assertEqual(rss["https://example.com/two"]["shown"], 1)
+
     def test_debug_omits_configured_calendar_urls_from_cache(self):
         import cache
         cal = "https://cal.example.com/private-token.ics"

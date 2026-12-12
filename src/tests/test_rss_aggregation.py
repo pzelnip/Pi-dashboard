@@ -372,6 +372,52 @@ class FetchRssAggregatedTests(unittest.TestCase):
         self.assertEqual([r["title"] for r in result], ["NoDate"])
 
 
+class SameNameFeedsTests(unittest.TestCase):
+    """Two feeds sharing a display name are still two feeds (keyed by URL)."""
+
+    NOW = dt.datetime(2026, 7, 18, 12, 0, 0)
+
+    def setUp(self):
+        patcher = patch("parsers.rss.fetch_many", lambda fn, items: [fn(i) for i in items])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @patch("parsers.rss.fetch_rss")
+    def test_fresh_and_stale_feed_with_same_name(self, mock_fetch):
+        fresh = [{"title": f"fresh{i}", "link": f"http://a/{i}", "image": "",
+                  "published": f"2026-07-{17 - i:02d}T00:00:00Z"} for i in range(6)]
+        stale = [{"title": "stale", "link": "http://b/1", "image": "",
+                  "published": "2026-06-23T00:00:00Z"}]  # 25 days old
+        mock_fetch.side_effect = [("", fresh), ("", stale)]
+        feeds = [{"name": "News", "url": "http://a"}, {"name": "News", "url": "http://b"}]
+
+        items = mark_stale_feeds(
+            fetch_rss_aggregated(feeds, items_per_feed=2, now=self.NOW), now=self.NOW)
+
+        warnings = [i for i in items if i.get("stale")]
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(warnings[0]["feedUrl"], "http://b")
+        self.assertEqual(warnings[0]["feedName"], "News")
+        # Both feeds got a guaranteed slot: the stale feed's one story gave way
+        # to its warning, and the fresh feed fills the rest.
+        self.assertEqual([i["feedUrl"] for i in items],
+                         ["http://a", "http://a", "http://a", "http://b"])
+        self.assertTrue(all(not i.get("aged") for i in items if i["feedUrl"] == "http://a"))
+
+    def test_mark_stale_feeds_keys_by_url_when_present(self):
+        items = [
+            {"title": "a", "link": "", "image": "", "feedName": "News", "feedUrl": "http://a",
+             "published": "2026-07-17T00:00:00Z"},
+            {"title": "b", "link": "", "image": "", "feedName": "News", "feedUrl": "http://b",
+             "published": "2026-07-01T00:00:00Z"},  # 17 days: aged
+        ]
+
+        out = mark_stale_feeds(items, now=self.NOW)
+
+        self.assertNotIn("aged", out[0])
+        self.assertTrue(out[1]["aged"])
+
+
 class MarkStaleFeedsTests(unittest.TestCase):
     """Staleness escalates in three tiers as a feed's newest article ages:
     14 days -> items marked "aged" (subtle styling); 20 days -> a warning
