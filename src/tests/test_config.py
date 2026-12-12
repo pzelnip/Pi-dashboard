@@ -1,5 +1,6 @@
 """Tests for load_config deep-merge behavior and _merge_dicts."""
 
+import io
 import json
 import os
 import tempfile
@@ -118,6 +119,75 @@ class LoadConfigTests(unittest.TestCase):
             cfg = config.load_config()
 
         self.assertEqual(cfg["rss"], [{"name": "Z", "url": "https://z"}])
+
+
+class MalformedLocalConfigTests(unittest.TestCase):
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmpdir.cleanup)
+        self._cfg_path = os.path.join(self._tmpdir.name, "config.json")
+        self._local_path = os.path.join(self._tmpdir.name, "config.local.json")
+        with open(self._cfg_path, "w") as f:
+            json.dump({"weather": {"label": "Base"}}, f)
+        patch.object(config, "CONFIG_PATH", self._cfg_path).start()
+        patch.object(config, "LOCAL_CONFIG_PATH", self._local_path).start()
+        patch.object(config, "LOCAL_CONFIG_ERROR", None).start()
+        patch.object(config, "_last_logged_error", None).start()
+        self.stderr = patch("sys.stderr", new_callable=io.StringIO).start()
+        self.addCleanup(patch.stopall)
+
+    def _write_local(self, text):
+        with open(self._local_path, "w") as f:
+            f.write(text)
+
+    def test_malformed_overlay_falls_back_to_base_and_records_error(self):
+        self._write_local('{"weather": {"label": "Local"},}')
+
+        cfg = config.load_config()
+
+        self.assertEqual(cfg, {"weather": {"label": "Base"}})
+        self.assertIsNotNone(config.LOCAL_CONFIG_ERROR)
+
+    def test_fixing_overlay_clears_error_and_logs_recovery(self):
+        self._write_local("{")
+        config.load_config()
+        self._write_local('{"weather": {"label": "Local"}}')
+
+        cfg = config.load_config()
+
+        self.assertEqual(cfg["weather"]["label"], "Local")
+        self.assertIsNone(config.LOCAL_CONFIG_ERROR)
+        self.assertIn("OK again", self.stderr.getvalue())
+
+    def test_non_object_overlay_is_ignored(self):
+        self._write_local("[1, 2]")
+
+        cfg = config.load_config()
+
+        self.assertEqual(cfg, {"weather": {"label": "Base"}})
+        self.assertIn("not an object", config.LOCAL_CONFIG_ERROR)
+
+    def test_same_error_is_logged_once(self):
+        self._write_local("{")
+
+        config.load_config()
+        config.load_config()
+
+        self.assertEqual(self.stderr.getvalue().count("ignoring malformed"), 1)
+
+    def test_healthy_overlay_logs_nothing(self):
+        self._write_local("{}")
+
+        config.load_config()
+
+        self.assertEqual(self.stderr.getvalue(), "")
+
+    def test_malformed_base_config_still_raises(self):
+        with open(self._cfg_path, "w") as f:
+            f.write("{")
+
+        with self.assertRaises(json.JSONDecodeError):
+            config.load_config()
 
 
 if __name__ == "__main__":

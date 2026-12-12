@@ -445,6 +445,8 @@ keyboard shortcut) opens a debug side-sheet showing:
   `docs.python.org/release/<version>/`.
 - Platform string.
 - RSS feed count, calendar URL count.
+- **Local config** — `OK`, or a red "ignored, malformed" line with the JSON
+  error when `config.local.json` can't be parsed (see below).
 - **Background** — resolved background image path, `(not set)`, or a red
   "not found" line when `background.image` is set but doesn't resolve.
 - **Cache table** — every entry currently held in `fetch_cached` with
@@ -532,6 +534,10 @@ Arrow keys scroll the sheet body when open.
 All knobs live in [`src/config.json`](../src/config.json) (defaults, checked
 in) merged with `src/config.local.json` (gitignored personal overrides; see
 [`src/config.local.example.json`](../src/config.local.example.json)).
+A malformed `config.local.json` (a stray comma, say) doesn't take the
+dashboard down: it's ignored, the panels run on `config.json` alone, the
+debug panel shows the parse error, and countdown edits are refused until the
+file is fixed so they can't overwrite it.
 
 | Key | Effect |
 | --- | --- |

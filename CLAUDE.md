@@ -56,7 +56,7 @@ When making frontend changes, exercise both the rotation timers and the dots/pre
 
 ## Configuration
 
-`src/config.json` is checked in with the author's defaults. `src/config.local.json` (gitignored, see `src/config.local.example.json`) is recursively merged on top — use it for personal calendar URLs or location overrides without touching the committed file. The merge happens on every request inside `load_config()`.
+`src/config.json` is checked in with the author's defaults. `src/config.local.json` (gitignored, see `src/config.local.example.json`) is recursively merged on top — use it for personal calendar URLs or location overrides without touching the committed file. The merge happens on every request inside `load_config()`. A malformed overlay is ignored (logged once, surfaced as `localConfigError` in `/api/debug`) so the kiosk keeps running on the base config, while countdown writes read it strictly and refuse to touch a file they can't parse. A broken `config.json` is still a hard error.
 
 Notable knobs the frontend reads from `config.json` via `/api/config`:
 

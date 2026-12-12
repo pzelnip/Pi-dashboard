@@ -139,6 +139,19 @@ class RoutingTests(_ServerTestCase):
         self.assertEqual(payload["events"], events)
         self.assertEqual(payload["failedSources"], 1)
 
+    def test_malformed_local_config_still_serves_and_is_reported(self):
+        import config
+        weather = {"current": {"temp": 1}}
+        with patch.object(config, "load_local_config", side_effect=ValueError("Expecting value")), \
+                patch.object(config, "_last_logged_error", None), \
+                patch.object(server, "fetch_weather", return_value=weather), \
+                patch.object(server, "system_health", return_value={}):
+            _, _, weather_body = self._get("/api/weather")
+            _, _, debug_body = self._get("/api/debug")
+
+        self.assertNotIn("error", json.loads(weather_body))
+        self.assertEqual(json.loads(debug_body)["localConfigError"], "Expecting value")
+
     def test_unknown_path_falls_through_to_static(self):
         status, _, _ = self._get("/no-such-file.txt")
 

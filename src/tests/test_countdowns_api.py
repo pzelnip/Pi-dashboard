@@ -243,5 +243,52 @@ class EditCollisionTests(unittest.TestCase):
                          {"error": "newDate must be in YYYY-MM-DD or MM-DD (annual) format"})
 
 
+class MalformedLocalConfigWriteTests(unittest.TestCase):
+    BROKEN = b'{"countdowns": [{"date": "2026-12-25", "title": "Xmas"}],'
+
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmpdir.cleanup)
+        cfg_path = os.path.join(self._tmpdir.name, "config.json")
+        self._local_path = os.path.join(self._tmpdir.name, "config.local.json")
+        with open(cfg_path, "w") as f:
+            json.dump({"countdowns": [{"date": "2026-12-25", "title": "Xmas"}]}, f)
+        with open(self._local_path, "wb") as f:
+            f.write(self.BROKEN)
+        patch.object(config, "CONFIG_PATH", cfg_path).start()
+        patch.object(config, "LOCAL_CONFIG_PATH", self._local_path).start()
+        self.addCleanup(patch.stopall)
+
+    def _call(self, method, payload):
+        body = json.dumps(payload).encode()
+        handler = _fake_handler(self, {"Content-Length": str(len(body))}, body)
+        getattr(handler, method)()
+        [reply] = handler.replies
+        return reply
+
+    def test_every_write_is_refused_and_file_untouched(self):
+        xmas = {"date": "2026-12-25", "title": "Xmas"}
+        calls = [
+            ("_handle_add_countdown", {"date": "2027-01-01", "title": "NY"}),
+            ("_handle_edit_countdown", {"oldDate": xmas["date"], "oldTitle": xmas["title"],
+                                        "newDate": "2026-12-24", "newTitle": "Eve"}),
+            ("_handle_delete_countdown", xmas),
+        ]
+        for method, payload in calls:
+            with self.subTest(method=method):
+                reply = self._call(method, payload)
+
+                self.assertIn("malformed", reply.get("error", ""))
+                with open(self._local_path, "rb") as f:
+                    self.assertEqual(f.read(), self.BROKEN)
+
+    def test_non_object_local_config_is_refused(self):
+        with open(self._local_path, "w") as f:
+            f.write("[]")
+
+        with self.assertRaisesRegex(ValueError, "malformed"):
+            config.update_countdowns(lambda cds: cds)
+
+
 if __name__ == "__main__":
     unittest.main()

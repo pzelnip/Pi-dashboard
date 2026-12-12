@@ -555,6 +555,14 @@ components:
           type: integer
         calendarUrlCount:
           type: integer
+        localConfigError:
+          type: string
+          nullable: true
+          description: >-
+            Why `config.local.json` is currently being ignored (malformed JSON,
+            not an object, unreadable), or null when it loaded fine. While set,
+            the dashboard runs on `config.json` alone and countdown edits are
+            refused rather than risk overwriting the file.
         backgroundConfigured:
           type: string
           description: Raw `background.image` setting (empty string when unset).

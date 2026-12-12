@@ -124,6 +124,9 @@ function renderDebugFields(data) {
     <dt>Platform</dt><dd>${escapeHtml(data.platform)}</dd>
     <dt>RSS feeds</dt><dd>${data.rssFeedCount}</dd>
     <dt>Calendar URLs</dt><dd>${data.calendarUrlCount}</dd>
+    <dt>Local config</dt><dd>${data.localConfigError
+      ? `<span style="color:var(--live)">ignored, malformed: ${escapeHtml(data.localConfigError)}</span>`
+      : '<span style="color:var(--text-muted)">OK</span>'}</dd>
     <dt>Background</dt><dd>${background}</dd>
     <dt>Cache (${data.cache.length})</dt><dd>${cache}</dd>
     <dt>Display</dt><dd>${escapeHtml(fxSummary())} <button class="debug-action" data-debug-action="display">settings ›</button></dd>

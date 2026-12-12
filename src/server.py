@@ -25,6 +25,7 @@ import datetime as dt
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cache
+import config
 import countdowns
 from config import (
     HERE,
@@ -270,6 +271,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 "platform": platform.platform(),
                 "rssFeedCount": len(cfg.get("rss", []) or []),
                 "calendarUrlCount": len(cal_url_set),
+                # Set when config.local.json is being ignored as malformed.
+                "localConfigError": config.LOCAL_CONFIG_ERROR,
                 # Both the raw setting and the resolved path: when a
                 # background doesn't show up, the usual cause is a path
                 # typo, and seeing "configured but unresolved" says so.

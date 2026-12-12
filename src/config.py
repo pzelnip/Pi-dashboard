@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,13 +29,54 @@ def _merge_dicts(base: dict, overlay: dict) -> dict:
     return out
 
 
-def load_config() -> dict:
+# Why the last load_config() ignored config.local.json (None when it was
+# fine), for /api/debug. _last_logged_error keeps stderr to one line per
+# distinct problem rather than one per request.
+LOCAL_CONFIG_ERROR: str | None = None
+_last_logged_error: str | None = None
+_error_lock = threading.Lock()
+
+_MALFORMED_LOCAL = "config.local.json is malformed; fix it before editing countdowns"
+
+
+def _load_base_config() -> dict:
+    # The committed config is loaded strictly: if it's broken, that should be
+    # a loud error, not a silently different dashboard.
     with open(CONFIG_PATH) as f:
-        cfg = json.load(f)
-    if os.path.isfile(LOCAL_CONFIG_PATH):
-        with open(LOCAL_CONFIG_PATH) as f:
-            cfg = _merge_dicts(cfg, json.load(f))
-    return cfg
+        return json.load(f)
+
+
+def _record_local_config_error(error: str | None) -> None:
+    global LOCAL_CONFIG_ERROR, _last_logged_error
+    with _error_lock:
+        LOCAL_CONFIG_ERROR = error
+        if error == _last_logged_error:
+            return
+        if error is not None:
+            sys.stderr.write(f"[config] ignoring malformed config.local.json: {error}\n")
+        elif _last_logged_error is not None:
+            sys.stderr.write("[config] config.local.json OK again\n")
+        _last_logged_error = error
+
+
+def load_config() -> dict:
+    """config.json with config.local.json merged on top.
+
+    The overlay is the hand-edited file, so a mistake in it (bad JSON, not an
+    object, unreadable) must not blank the kiosk: it is ignored, the base
+    config is returned, and the problem is kept in LOCAL_CONFIG_ERROR. Writes
+    never take this lenient path; see _read_local_config_strict.
+    """
+    cfg = _load_base_config()
+    try:
+        local = load_local_config()
+        if not isinstance(local, dict):
+            raise ValueError(f"top level is {type(local).__name__}, not an object")
+    except (OSError, ValueError) as e:  # JSONDecodeError is a ValueError
+        _record_local_config_error(str(e))
+        return cfg
+    _record_local_config_error(None)
+    return _merge_dicts(cfg, local)
 
 
 def resolve_background_image(cfg: dict):
@@ -114,9 +156,26 @@ def update_countdowns(change) -> list[dict]:
     raise ValueError to abort without writing anything.
     """
     with _local_config_lock:
-        countdowns = list(load_config().get("countdowns", []) or [])
+        # Strict: a malformed overlay aborts here, before any write, rather
+        # than being treated as {} (which would overwrite the user's file) or
+        # read through load_config's base-only fallback (which would save a
+        # list missing their local countdowns).
+        local_cfg = _read_local_config_strict()
+        effective = _merge_dicts(_load_base_config(), local_cfg)
+        countdowns = list(effective.get("countdowns", []) or [])
         new_list = change(countdowns)
-        local_cfg = load_local_config()
         local_cfg["countdowns"] = new_list
         _write_local_config(local_cfg)
     return new_list
+
+
+def _read_local_config_strict() -> dict:
+    """config.local.json for a read-modify-write: {} when absent, ValueError
+    when it can't be parsed or isn't a JSON object."""
+    try:
+        local = load_local_config()
+    except ValueError as e:
+        raise ValueError(_MALFORMED_LOCAL) from e
+    if not isinstance(local, dict):
+        raise ValueError(_MALFORMED_LOCAL)
+    return local
