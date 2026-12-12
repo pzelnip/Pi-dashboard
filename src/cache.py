@@ -17,6 +17,9 @@ Callers whose data can lag a refresh (RSS, calendars) pass
 `stale_while_revalidate=True`: an expired body comes back at once and the
 refetch runs in the background, so their requests only ever wait on an
 upstream for a URL that has never been fetched.
+
+`snapshot()` lists what's cached and which URLs are in failure backoff, for
+/api/debug.
 """
 
 import hashlib
@@ -72,6 +75,35 @@ def _describe(status: int | None, content_type: str | None, body: bytes) -> str:
 
 def _log(msg: str) -> None:
     sys.stderr.write(f"[cache] {msg}\n")
+
+
+def snapshot(now: float | None = None) -> list[dict]:
+    """Every URL the cache knows about, for debugging, sorted by URL.
+
+    Each entry is ``{url, ttlRemaining, bytes, failing, retryIn}``:
+    ``ttlRemaining`` (negative once expired) and ``bytes`` are None for a URL
+    that has never been fetched successfully; ``failing`` is the last error
+    and ``retryIn`` the seconds left in its backoff, both None unless the URL
+    is in failure backoff. Includes every URL, calendar ones too: callers
+    that expose this must filter out anything private.
+    """
+    if now is None:
+        now = time.time()
+    with _cache_lock:
+        cached = {u: (exp, len(body)) for u, (exp, body) in _cache.items()}
+        failures = {u: f for u, f in _failures.items() if f[0] > now}
+    entries = []
+    for url in sorted(cached.keys() | failures.keys()):
+        exp, size = cached.get(url, (None, None))
+        retry_at, error = failures.get(url, (None, None))
+        entries.append({
+            "url": url,
+            "ttlRemaining": None if exp is None else round(exp - now, 1),
+            "bytes": size,
+            "failing": error,
+            "retryIn": None if retry_at is None else round(retry_at - now, 1),
+        })
+    return entries
 
 
 def fetch_many(fn: Callable, items: Iterable) -> list:

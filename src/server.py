@@ -236,14 +236,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._serve_static(path)
 
     def _get_debug(self, cfg, query):
-        now = time.time()
         cal_url_set = set((cfg.get("calendar") or {}).get("urls") or [])
-        with cache._cache_lock:
-            cache_entries = [
-                {"url": u, "ttlRemaining": round(exp - now, 1)}
-                for u, (exp, _body) in cache._cache.items()
-                if u not in cal_url_set
-            ]
+        # Calendar URLs carry secret tokens: never send them to the browser.
+        cache_entries = [e for e in cache.snapshot() if e["url"] not in cal_url_set]
         # RSS feeds get article counts in place of their TTL. A feed whose
         # fetch failed has no cache entry, so it's added here — otherwise the
         # feed most in need of explaining would be missing from the list.
@@ -257,7 +252,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 e["rss"] = rss_report[e["url"]]
         for url, info in rss_report.items():
             if url not in cached_urls:
-                cache_entries.append({"url": url, "ttlRemaining": None, "rss": info})
+                cache_entries.append({"url": url, "ttlRemaining": None, "bytes": None,
+                                      "failing": None, "retryIn": None, "rss": info})
         cache_entries.sort(key=lambda e: e["url"])
         self._send_json(
             {

@@ -358,6 +358,69 @@ class StaleWhileRevalidateTests(unittest.TestCase):
         self.assertEqual(result, b"first")
 
 
+class SnapshotTests(unittest.TestCase):
+    URL = "https://example.com/snap"
+
+    def setUp(self):
+        with cache._cache_lock:
+            cache._cache.clear()
+            cache._failures.clear()
+        patch("sys.stderr", new_callable=io.StringIO).start()
+        self.addCleanup(patch.stopall)
+        self.addCleanup(self._clear)
+
+    def _clear(self):
+        with cache._cache_lock:
+            cache._cache.clear()
+            cache._failures.clear()
+
+    def _entry(self):
+        [entry] = cache.snapshot()
+        return entry
+
+    def test_successful_fetch_reports_ttl_and_size(self):
+        with patch("urllib.request.urlopen", return_value=_FakeResponse(b"hello")):
+            cache.fetch_cached(self.URL, 60)
+
+        entry = self._entry()
+
+        self.assertEqual(entry["url"], self.URL)
+        self.assertAlmostEqual(entry["ttlRemaining"], 60, delta=1)
+        self.assertEqual(entry["bytes"], 5)
+        self.assertIsNone(entry["failing"])
+        self.assertIsNone(entry["retryIn"])
+
+    def test_failed_first_fetch_reports_failure_without_size(self):
+        with patch("urllib.request.urlopen", side_effect=ConnectionError("boom")), \
+                self.assertRaises(ConnectionError):
+            cache.fetch_cached(self.URL, 60)
+
+        entry = self._entry()
+
+        self.assertIn("boom", entry["failing"])
+        self.assertAlmostEqual(entry["retryIn"], cache.FAILURE_BACKOFF_SECONDS, delta=1)
+        self.assertIsNone(entry["bytes"])
+        self.assertIsNone(entry["ttlRemaining"])
+
+    def test_failed_refetch_reports_size_and_failure(self):
+        with cache._cache_lock:
+            cache._cache[self.URL] = (time.time() - 10, b"old body")
+        with patch("urllib.request.urlopen", side_effect=ConnectionError("boom")):
+            cache.fetch_cached(self.URL, 60)
+
+        entry = self._entry()
+
+        self.assertEqual(entry["bytes"], 8)
+        self.assertLess(entry["ttlRemaining"], 0)
+        self.assertIn("boom", entry["failing"])
+
+    def test_expired_backoff_is_not_reported_as_failing(self):
+        with cache._cache_lock:
+            cache._failures[self.URL] = (time.time() - 1, "old error")
+
+        self.assertEqual(cache.snapshot(), [])
+
+
 class FetchManyTests(unittest.TestCase):
     def test_runs_concurrently_and_keeps_order(self):
         barrier = threading.Barrier(3, timeout=5)

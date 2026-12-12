@@ -94,9 +94,14 @@ function renderDebugFields(data) {
   const cache = data.cache.length
     ? data.cache.map(c => {
         const note = c.rss ? renderRssCounts(c.rss)
+          : c.ttlRemaining == null ? "not cached"
           : c.ttlRemaining > 60 ? `${Math.round(c.ttlRemaining / 60)}m left`
           : `${Math.max(0, Math.round(c.ttlRemaining))}s left`;
-        return `<div class="mono">${escapeHtml(shortUrl(c.url))} <span style="color:var(--text-muted)">(${note})</span></div>`;
+        // In failure backoff: the last error, and when it'll next be tried.
+        const failing = c.failing
+          ? `<div style="color:var(--live)">failing: ${escapeHtml(c.failing)}${c.retryIn != null ? ` · retry in ${Math.max(0, Math.round(c.retryIn))}s` : ""}</div>`
+          : "";
+        return `<div class="mono">${escapeHtml(shortUrl(c.url))} <span style="color:var(--text-muted)">(${note})</span>${failing}</div>`;
       }).join("")
     : '<span style="color:var(--text-muted)">(empty)</span>';
 

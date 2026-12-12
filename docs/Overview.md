@@ -454,6 +454,9 @@ keyboard shortcut) opens a debug side-sheet showing:
   articles the feed has and how many the RSS panel displays. A feed showing
   none is amber, with the reason when known (`hidden, newest is 43d old`),
   and a feed whose fetch failed is listed in red even though it isn't cached.
+  A URL in failure backoff (calendar URLs excepted) gets a red
+  `failing: <error> · retry in Ns` line under it, whether or not a stale body
+  is still being served.
 - **Display** — the effective visual-effects settings (e.g. `lite preset ·
   fade length 150 ms`) and a **settings ›** view to change them for this
   browser; see [Visual effects](#visual-effects) below.

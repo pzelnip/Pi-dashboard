@@ -4,6 +4,7 @@ import datetime as dt
 import io
 import json
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -151,6 +152,33 @@ class RoutingTests(_ServerTestCase):
 
         self.assertNotIn("error", json.loads(weather_body))
         self.assertEqual(json.loads(debug_body)["localConfigError"], "Expecting value")
+
+    def test_debug_omits_configured_calendar_urls_from_cache(self):
+        import cache
+        cal = "https://cal.example.com/private-token.ics"
+        other = "https://api.example.com/weather"
+        with cache._cache_lock:
+            cache._cache[cal] = (time.time() + 60, b"BEGIN:VCALENDAR")
+            cache._cache[other] = (time.time() + 60, b"{}")
+            cache._failures[cal] = (time.time() + 60, "calendar failed")
+        self.addCleanup(self._forget, cal, other)
+        cfg = {"calendar": {"urls": [cal]}}
+        with patch.object(server, "load_config", return_value=cfg), \
+                patch.object(server, "system_health", return_value={}):
+            _, _, body = self._get("/api/debug")
+
+        urls = [e["url"] for e in json.loads(body)["cache"]]
+        self.assertIn(other, urls)
+        self.assertNotIn(cal, urls)
+        self.assertNotIn(b"private-token", body)
+
+    @staticmethod
+    def _forget(*urls):
+        import cache
+        with cache._cache_lock:
+            for u in urls:
+                cache._cache.pop(u, None)
+                cache._failures.pop(u, None)
 
     def test_unknown_path_falls_through_to_static(self):
         status, _, _ = self._get("/no-such-file.txt")

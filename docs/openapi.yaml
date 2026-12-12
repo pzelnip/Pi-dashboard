@@ -571,7 +571,7 @@ components:
           description: Resolved absolute path, or empty string when the setting is unset or doesn't resolve to an existing image.
         cache:
           type: array
-          description: Snapshot of cached upstream URLs and their remaining TTL (calendar URLs excluded), plus every configured RSS feed with its article counts.
+          description: Snapshot of cached upstream URLs (and URLs in failure backoff) with their remaining TTL, size and any current failure (calendar URLs excluded), plus every configured RSS feed with its article counts.
           items:
             type: object
             properties:
@@ -581,7 +581,19 @@ components:
               ttlRemaining:
                 type: number
                 nullable: true
-                description: Seconds until the cached entry expires (negative when stale). Null for a configured RSS feed with no cache entry (its fetch failed).
+                description: Seconds until the cached entry expires (negative when stale). Null when nothing is cached for the URL (it has only ever failed, or is a configured RSS feed whose fetch failed).
+              bytes:
+                type: integer
+                nullable: true
+                description: Size of the cached body; null when nothing is cached.
+              failing:
+                type: string
+                nullable: true
+                description: The last fetch error while the URL is in failure backoff (it isn't retried until `retryIn` elapses); null otherwise. A cached URL can be failing too, in which case its stale body is being served.
+              retryIn:
+                type: number
+                nullable: true
+                description: Seconds until a failing URL is next fetched; null when not failing.
               rss:
                 type: object
                 description: Present on configured RSS feed URLs only.
