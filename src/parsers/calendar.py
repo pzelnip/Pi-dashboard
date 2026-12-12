@@ -2,6 +2,7 @@
 
 import datetime as dt
 import hashlib
+import re
 import sys
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -63,12 +64,12 @@ def _ics_parse_dt(value: str, params: dict[str, str]) -> tuple[object, bool]:
 
 
 def _ics_unescape(text: str) -> str:
-    return (
-        text.replace("\\n", " ")
-        .replace("\\N", " ")
-        .replace("\\,", ",")
-        .replace("\\;", ";")
-        .replace("\\\\", "\\")
+    # One left-to-right pass, so an escaped backslash followed by "n" stays a
+    # backslash and an "n" rather than turning into a newline.
+    return re.sub(
+        r"\\([\\,;nN])",
+        lambda m: " " if m.group(1) in "nN" else m.group(1),
+        text,
     )
 
 

@@ -63,6 +63,15 @@ class IcsUnescapeTests(unittest.TestCase):
 
         self.assertEqual(result, "Has, comma and newline;semi\\back")
 
+    def test_escaped_backslash_before_n_is_not_a_newline(self):
+        self.assertEqual(calendar_parser._ics_unescape(r"C:\\new"), "C:\\new")
+
+    def test_escaped_backslash_before_comma(self):
+        self.assertEqual(calendar_parser._ics_unescape(r"a\\,b"), "a\\,b")
+
+    def test_escaped_backslash_before_semicolon(self):
+        self.assertEqual(calendar_parser._ics_unescape(r"a\\;b"), "a\\;b")
+
 
 class ParseIcsTests(unittest.TestCase):
     def _parse(self, text: str):
