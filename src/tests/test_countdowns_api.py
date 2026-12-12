@@ -10,6 +10,73 @@ from unittest.mock import patch
 from tests import helpers  # ensures repo root is on sys.path
 
 import config
+import server
+
+
+class _GuardedBody:
+    """rfile stand-in that fails the test if read with an unsafe size."""
+
+    def __init__(self, test, body=b""):
+        self._test = test
+        self._body = body
+
+    def read(self, size=-1):
+        if size is None or size < 0 or size > server.MAX_BODY_BYTES:
+            self._test.fail(f"rfile.read called with unsafe size {size!r}")
+        return self._body[:size]
+
+
+def _fake_handler(test, headers, body=b""):
+    """A DashboardHandler with no socket: replies are captured in .replies."""
+    handler = server.DashboardHandler.__new__(server.DashboardHandler)
+    handler.headers = headers
+    handler.rfile = _GuardedBody(test, body)
+    handler.replies = []
+    handler._send_json = handler.replies.append
+    handler._send_error_json = lambda msg: handler.replies.append({"error": msg})
+    return handler
+
+
+class RequestBodyTests(unittest.TestCase):
+    def _post(self, headers, body=b""):
+        handler = _fake_handler(self, headers, body)
+        handler._handle_add_countdown()
+        [reply] = handler.replies
+        return reply
+
+    def test_negative_content_length_is_rejected_without_reading(self):
+        self.assertEqual(self._post({"Content-Length": "-1"}),
+                         {"error": "invalid Content-Length"})
+
+    def test_non_integer_content_length_is_rejected(self):
+        self.assertEqual(self._post({"Content-Length": "abc"}),
+                         {"error": "invalid Content-Length"})
+
+    def test_oversized_content_length_is_rejected_without_reading(self):
+        self.assertEqual(self._post({"Content-Length": "999999"}),
+                         {"error": "request body too large"})
+
+    def test_empty_body_must_be_a_json_object(self):
+        self.assertEqual(self._post({"Content-Length": "0"}),
+                         {"error": "request body must be a JSON object"})
+
+    def test_invalid_json_is_reported(self):
+        self.assertEqual(self._post({"Content-Length": "5"}, b"{nope"),
+                         {"error": "invalid JSON body"})
+
+    def test_valid_body_still_adds_a_countdown(self):
+        body = json.dumps({"date": "2027-01-01", "title": "NY"}).encode()
+        saved = []
+
+        def fake_update(change):
+            saved.append(change([]))
+            return saved[-1]
+
+        with patch.object(server, "update_countdowns", side_effect=fake_update):
+            reply = self._post({"Content-Length": str(len(body))}, body)
+
+        self.assertEqual(reply, {"ok": True,
+                                 "countdowns": [{"date": "2027-01-01", "title": "NY"}]})
 
 
 class LoadLocalConfigTests(unittest.TestCase):

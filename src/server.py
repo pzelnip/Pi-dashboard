@@ -171,6 +171,14 @@ def _countdown_sort_key(c: dict[str, str]) -> tuple[int, str]:
 # ---------- HTTP handler ----------
 
 
+# Countdown bodies are well under 1 KB.
+MAX_BODY_BYTES = 16 * 1024
+
+
+class BodyError(ValueError):
+    """A request body that can't be read (bad or oversized Content-Length)."""
+
+
 # 4 items per page, and the 4 * N most recent articles across all N feeds —
 # so there are still N pages, but each can mix feeds. Every page goes out in
 # one /api/rss response; the browser pages through them itself, so rotating
@@ -589,21 +597,44 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_error(404, "Not Found")
 
     def _read_body_json(self):
-        """Read and parse the request body as JSON."""
-        length = int(self.headers.get("Content-Length", 0))
+        """Read and parse the request body as JSON (None when there is none).
+
+        Content-Length is validated before reading: a negative value would
+        make rfile.read() block until the client disconnects, and a huge one
+        would buffer whatever the client sends.
+        """
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except (TypeError, ValueError):
+            raise BodyError("invalid Content-Length") from None
+        if length < 0:
+            raise BodyError("invalid Content-Length")
+        if length > MAX_BODY_BYTES:
+            raise BodyError("request body too large")
         if length == 0:
             return None
         raw = self.rfile.read(length)
         return json.loads(raw)
 
-    def _handle_add_countdown(self):
+    def _read_json_object(self) -> dict | None:
+        """The request body as a JSON object, or None after sending an inline
+        error (bad Content-Length, invalid JSON, or not an object)."""
         try:
             data = self._read_body_json()
+        except BodyError as e:
+            self._send_error_json(str(e))
+            return None
         except (json.JSONDecodeError, ValueError):
             self._send_error_json("invalid JSON body")
-            return
+            return None
         if not data or not isinstance(data, dict):
             self._send_error_json("request body must be a JSON object")
+            return None
+        return data
+
+    def _handle_add_countdown(self):
+        data = self._read_json_object()
+        if data is None:
             return
         date_str = (data.get("date") or "").strip()
         title = (data.get("title") or "").strip()
@@ -637,13 +668,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self._save_countdowns(add)
 
     def _handle_delete_countdown(self):
-        try:
-            data = self._read_body_json()
-        except (json.JSONDecodeError, ValueError):
-            self._send_error_json("invalid JSON body")
-            return
-        if not data or not isinstance(data, dict):
-            self._send_error_json("request body must be a JSON object")
+        data = self._read_json_object()
+        if data is None:
             return
         date_str = (data.get("date") or "").strip()
         title = (data.get("title") or "").strip()
@@ -661,13 +687,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self._save_countdowns(delete)
 
     def _handle_edit_countdown(self):
-        try:
-            data = self._read_body_json()
-        except (json.JSONDecodeError, ValueError):
-            self._send_error_json("invalid JSON body")
-            return
-        if not data or not isinstance(data, dict):
-            self._send_error_json("request body must be a JSON object")
+        data = self._read_json_object()
+        if data is None:
             return
         old_date = (data.get("oldDate") or "").strip()
         old_title = (data.get("oldTitle") or "").strip()
