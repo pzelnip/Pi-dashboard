@@ -185,7 +185,9 @@ Source: one or more public iCalendar (`.ics`) URLs (`src/parsers/calendar.py`).
 - Configured via `calendar.urls` in `config.json` (or, more typically,
   `config.local.json`). The view is suppressed entirely when no URLs are
   configured.
-- Multiple feeds are merged. Today's events only.
+- Multiple feeds are merged. Today's events only. An event that appears in
+  more than one feed (same UID and start time, e.g. a personal calendar that
+  also includes a shared one) is shown once, from the first feed listed.
 - All-day events are listed first ("All day"), followed by timed events
   sorted by start time.
 - Sits on a dark accent-lit scene (matching the sibling clock/countdown

@@ -430,6 +430,39 @@ class FetchCalendarTests(unittest.TestCase):
         self.assertEqual(events[0]["source"], 1)
         self.assertEqual(failed, 1)
 
+    def test_event_in_two_calendars_is_shown_once_from_the_first(self):
+        today = dt.date.today().strftime("%Y%m%d")
+        shared = ("UID:same@x", "SUMMARY:Shared", f"DTSTART:{today}T110000",
+                  f"DTEND:{today}T113000")
+        own = ("UID:other@x", "SUMMARY:Own", f"DTSTART:{today}T090000")
+
+        events, _ = self._fetch({"https://a/x.ics": _cal(shared).encode(),
+                                 "https://b/y.ics": _cal(own, shared).encode()})
+
+        self.assertEqual([(e["summary"], e["source"]) for e in events],
+                         [("Own", 1), ("Shared", 0)])
+
+    def test_occurrences_sharing_a_uid_at_different_times_are_all_kept(self):
+        # e.g. a series instance plus a RECURRENCE-ID override moved onto
+        # the same day: one UID, two starts.
+        today = dt.date.today().strftime("%Y%m%d")
+        body = _cal(("UID:r@x", "SUMMARY:Pill", f"DTSTART:{today}T080000"),
+                    ("UID:r@x", "SUMMARY:Pill", f"DTSTART:{today}T200000"))
+
+        events, _ = self._fetch({"https://a/x.ics": body.encode()})
+
+        self.assertEqual(len(events), 2)
+
+    def test_events_without_uid_dedupe_on_summary_and_times(self):
+        today = dt.date.today().strftime("%Y%m%d")
+        ev = ("SUMMARY:No uid", f"DTSTART:{today}T100000", f"DTEND:{today}T110000")
+        moved = ("SUMMARY:No uid", f"DTSTART:{today}T120000", f"DTEND:{today}T130000")
+
+        events, _ = self._fetch({"https://a/x.ics": _cal(ev).encode(),
+                                 "https://b/y.ics": _cal(ev, moved).encode()})
+
+        self.assertEqual([e["start"][-8:] for e in events], ["10:00:00", "12:00:00"])
+
     def test_valid_empty_calendar_is_not_a_failure(self):
         events, failed = self._fetch({"https://a/x.ics": self.EMPTY})
 

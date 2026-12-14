@@ -526,6 +526,15 @@ def _validate_ics(raw: bytes) -> None:
         raise ValueError("no BEGIN:VCALENDAR")
 
 
+def _dedupe_key(ev: dict, start, end) -> tuple:
+    """Identity of one occurrence across calendars: UID + start when the
+    event has a UID (RFC 5545 makes it globally unique), otherwise its
+    summary and times."""
+    if ev.get("uid"):
+        return ("uid", ev["uid"], start)
+    return ("fields", ev.get("summary", ""), start, end, bool(ev.get("allDay")))
+
+
 def fetch_calendar(urls: list[str]) -> tuple[list[dict], int]:
     """Today's events from every URL, plus how many sources failed.
 
@@ -545,6 +554,7 @@ def fetch_calendar(urls: list[str]) -> tuple[list[dict], int]:
             return None
 
     all_events: list[dict] = []
+    seen: set[tuple] = set()
     failed_sources = 0
     # Fetched concurrently so one slow calendar doesn't hold up the others.
     for idx, raw in enumerate(fetch_many(fetch_one, enumerate(urls))):
@@ -555,6 +565,14 @@ def fetch_calendar(urls: list[str]) -> tuple[list[dict], int]:
         for ev in events_on(parse_ics(text), today):
             start = ev["start"]
             end = ev.get("end", start)
+            # The same event often appears in several subscribed calendars
+            # (e.g. a personal one that also includes a shared one). Keep the
+            # first copy, in config order. The start is part of the key so a
+            # recurring series' instances aren't collapsed into one.
+            key = _dedupe_key(ev, start, end)
+            if key in seen:
+                continue
+            seen.add(key)
             all_events.append(
                 {
                     "summary": ev["summary"],
