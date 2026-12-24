@@ -10,3 +10,4 @@ src/config.local.json
 pi-shots/
 .venv/
 .update.lock
+.vscode/settings.json
