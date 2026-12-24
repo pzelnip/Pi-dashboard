@@ -80,7 +80,8 @@ function renderRssCounts(r) {
   const counts = `${r.articles} articles · ${r.shown} shown`;
   if (r.shown > 0) return counts;
   const why = r.hidden ? ` — hidden, newest is ${r.newestDays}d old`
-    : r.articles === 0 ? "" : " — crowded out";
+    : r.articles === 0 ? ""
+    : ` — crowded out${r.newestDays != null ? `, newest is ${r.newestDays}d old` : ""}`;
   return levelSpan(counts + why, "warn");
 }
 

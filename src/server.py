@@ -123,10 +123,10 @@ class BodyError(ValueError):
     """A request body that can't be read (bad or oversized Content-Length)."""
 
 
-# 4 items per page, and the 4 * N most recent articles across all N feeds —
-# so there are still N pages, but each can mix feeds. Every page goes out in
-# one /api/rss response; the browser pages through them itself, so rotating
-# needs no request.
+# 4 items per page, and 4 * N articles across all N feeds, balanced between
+# busy and slow feeds — so there are N pages, each mixing feeds.
+# Every page goes out in one /api/rss response; the browser pages through them
+# itself, so rotating needs no request.
 RSS_PAGE_SIZE = 4
 
 

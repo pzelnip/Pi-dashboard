@@ -76,10 +76,9 @@ class FetchRssAggregatedTests(unittest.TestCase):
         return fetch_rss_aggregated(feeds, **kwargs)
 
     @patch("parsers.rss.fetch_rss")
-    def test_selects_by_global_sort_grouped_by_feed(self, mock_fetch):
+    def test_orders_across_feeds_by_score(self, mock_fetch):
         # Feed1 has articles at Jan and Dec; Feed2 has article at Jun.
-        # Recency order is Dec, Jun, Jan; grouped by feed that becomes
-        # Feed1 (Dec, Jan) then Feed2 (Jun).
+        # The gaps dwarf the rank penalty, so score order is Dec, Jun, Jan.
         mock_fetch.side_effect = [
             ("img1.png", [
                 {"title": "Old", "link": "", "published": "2020-01-01T00:00:00Z", "image": ""},
@@ -93,10 +92,10 @@ class FetchRssAggregatedTests(unittest.TestCase):
         feeds = [{"name": "Feed1", "url": "http://f1"}, {"name": "Feed2", "url": "http://f2"}]
         result = self._aggregate(feeds, items_per_feed=4)
 
-        self.assertEqual([r["title"] for r in result], ["New", "Old", "Mid"])
-        self.assertEqual([r["feedName"] for r in result], ["Feed1", "Feed1", "Feed2"])
+        self.assertEqual([r["title"] for r in result], ["New", "Mid", "Old"])
+        self.assertEqual([r["feedName"] for r in result], ["Feed1", "Feed2", "Feed1"])
         self.assertEqual(result[0]["feedImage"], "img1.png")
-        self.assertEqual(result[2]["feedImage"], "img2.png")
+        self.assertEqual(result[1]["feedImage"], "img2.png")
 
     @patch("parsers.rss.fetch_rss")
     def test_age_hours_computed_from_published(self, mock_fetch):
@@ -133,93 +132,72 @@ class FetchRssAggregatedTests(unittest.TestCase):
         # Slightly-future timestamps (clock skew) clamp to 0 rather than negative.
         self.assertEqual(by_title["Future"]["ageHours"], 0.0)
 
-    @patch("parsers.rss.fetch_rss")
-    def test_prolific_feed_can_exceed_per_feed_share(self, mock_fetch):
-        # 2 feeds -> 8 slots. Feed1 posts constantly, Feed2 has one old post.
-        # No per-feed cap: Feed1 takes 7 slots, Feed2 keeps its guaranteed 1.
-        mock_fetch.side_effect = [
-            ("img1.png", [
-                {"title": f"F1-{i}", "link": "", "published": f"2020-06-{i+1:02d}T00:00:00Z", "image": ""}
-                for i in range(10)
-            ]),
-            ("img2.png", [
-                {"title": "F2-old", "link": "", "published": "2020-01-01T00:00:00Z", "image": ""},
-            ]),
-        ]
+    NOW = dt.datetime(2026, 7, 18, 12, 0, 0)
 
-        feeds = [{"name": "Feed1", "url": "http://f1"}, {"name": "Feed2", "url": "http://f2"}]
-        result = self._aggregate(feeds, items_per_feed=4)
+    def _aged(self, prefix, ages_hours):
+        """A fetch_rss result with one article per age, titled prefix-age."""
+        return ("", [
+            {"title": f"{prefix}-{h}", "link": "", "image": "",
+             "published": (self.NOW - dt.timedelta(hours=h)).isoformat() + "Z"}
+            for h in ages_hours
+        ])
 
-        self.assertEqual(len(result), 8)
-        feed1_titles = [r["title"] for r in result if r["feedName"] == "Feed1"]
-        # The 7 newest of Feed1's 10 (Jun 10 back to Jun 4).
-        self.assertEqual(feed1_titles, [f"F1-{i}" for i in range(9, 2, -1)])
-        self.assertEqual(result[-1]["title"], "F2-old")
+    def _titles(self, mock_fetch, *fetched, **kwargs):
+        mock_fetch.side_effect = list(fetched)
+        feeds = [{"name": f"F{i}", "url": f"http://f{i}"} for i in range(len(fetched))]
+        return [r["title"] for r in fetch_rss_aggregated(feeds, now=self.NOW, **kwargs)]
 
     @patch("parsers.rss.fetch_rss")
-    def test_every_feed_guaranteed_its_newest_article(self, mock_fetch):
-        # 3 feeds -> 12 slots. Two busy feeds have 12 recent posts each, which
-        # would fill every slot on recency alone. The quiet feed still gets
-        # exactly one slot: its newest article, at the end.
-        def busy(prefix, month):
-            return [
-                {"title": f"{prefix}-{i}", "link": "", "published": f"2020-{month:02d}-{i+1:02d}T00:00:00Z", "image": ""}
-                for i in range(12)
-            ]
-        mock_fetch.side_effect = [
-            ("a.png", busy("A", 6)),
-            ("b.png", busy("B", 7)),
-            ("q.png", [
-                {"title": "Q-newer", "link": "", "published": "2020-02-01T00:00:00Z", "image": ""},
-                {"title": "Q-older", "link": "", "published": "2020-01-01T00:00:00Z", "image": ""},
-            ]),
-        ]
-
-        feeds = [
-            {"name": "A", "url": "http://a"},
-            {"name": "B", "url": "http://b"},
-            {"name": "Quiet", "url": "http://q"},
-        ]
-        result = self._aggregate(feeds, items_per_feed=4)
-
-        self.assertEqual(len(result), 12)
-        quiet = [r["title"] for r in result if r["feedName"] == "Quiet"]
-        self.assertEqual(quiet, ["Q-newer"])
-        self.assertEqual(result[-1]["title"], "Q-newer")
-        # 3 guaranteed slots (one per feed) leave 9 to fill. B's July posts all
-        # outrank A's June ones, so B gets its newest + 9 more and A only its
-        # guaranteed newest.
-        self.assertEqual(sum(r["feedName"] == "B" for r in result), 10)
-        self.assertEqual([r["title"] for r in result if r["feedName"] == "A"], ["A-11"])
-
-    @patch("parsers.rss.fetch_rss")
-    def test_groups_ordered_by_newest_article(self, mock_fetch):
-        # Recency order: Chek, TA, CBC, CBC, Chek. Grouped for display, each
-        # feed's articles pull up to its newest: Chek x2, TA, CBC x2.
-        mock_fetch.side_effect = [
-            ("cbc.png", [
-                {"title": "CBC-a", "link": "", "published": "2020-01-03T00:00:00Z", "image": ""},
-                {"title": "CBC-b", "link": "", "published": "2020-01-02T00:00:00Z", "image": ""},
-            ]),
-            ("chek.png", [
-                {"title": "Chek-a", "link": "", "published": "2020-01-05T00:00:00Z", "image": ""},
-                {"title": "Chek-b", "link": "", "published": "2020-01-01T00:00:00Z", "image": ""},
-            ]),
-            ("ta.png", [
-                {"title": "TA-a", "link": "", "published": "2020-01-04T00:00:00Z", "image": ""},
-            ]),
-        ]
-        feeds = [
-            {"name": "CBC", "url": "http://cbc"},
-            {"name": "Chek", "url": "http://chek"},
-            {"name": "TA", "url": "http://ta"},
-        ]
-        result = self._aggregate(feeds, items_per_feed=4)
+    def test_busy_feed_yields_slots_to_slower_feed(self, mock_fetch):
+        # Scores: busy 0, 13, 26, 39, 52, ...; slow 20, 42, 64. On recency
+        # alone the busy feed would take every slot but the guaranteed one.
+        titles = self._titles(
+            mock_fetch, self._aged("busy", range(10)), self._aged("slow", [20, 30, 40]),
+            max_items=6)
 
         self.assertEqual(
-            [r["title"] for r in result],
-            ["Chek-a", "Chek-b", "TA-a", "CBC-a", "CBC-b"],
-        )
+            titles, ["busy-0", "busy-1", "slow-20", "busy-2", "busy-3", "slow-30"])
+
+    @patch("parsers.rss.fetch_rss")
+    def test_busy_feed_can_exceed_per_feed_share(self, mock_fetch):
+        titles = self._titles(
+            mock_fetch, self._aged("busy", range(10)), self._aged("slow", [100]))
+
+        self.assertEqual(titles, [f"busy-{i}" for i in range(7)] + ["slow-100"])
+
+    @patch("parsers.rss.fetch_rss")
+    def test_newest_article_guaranteed_until_seven_days(self, mock_fetch):
+        busy = self._aged("busy", range(10))
+        for age, kept in ((167, True), (168, False)):
+            with self.subTest(age=age):
+                titles = self._titles(
+                    mock_fetch, busy, self._aged("slow", [age, age + 1]), max_items=4)
+                self.assertEqual(len(titles), 4)
+                self.assertEqual(f"slow-{age}" in titles, kept)
+                self.assertNotIn(f"slow-{age + 1}", titles)
+
+    @patch("parsers.rss.fetch_rss")
+    def test_old_article_shown_last_when_there_is_room(self, mock_fetch):
+        titles = self._titles(
+            mock_fetch, self._aged("old", [400]), self._aged("busy", [0, 1]))
+
+        self.assertEqual(titles, ["busy-0", "busy-1", "old-400"])
+
+    @patch("parsers.rss.fetch_rss")
+    def test_dateless_feed_keeps_guaranteed_slot(self, mock_fetch):
+        dateless = ("", [{"title": t, "link": "", "published": "", "image": ""}
+                         for t in ("first", "second")])
+        titles = self._titles(
+            mock_fetch, dateless, self._aged("busy", range(10)), max_items=4)
+
+        self.assertEqual(titles, ["busy-0", "busy-1", "busy-2", "first"])
+
+    @patch("parsers.rss.fetch_rss")
+    def test_guarantee_wins_over_smaller_max_items(self, mock_fetch):
+        titles = self._titles(
+            mock_fetch, self._aged("a", [1, 2]), self._aged("b", [3]), max_items=1)
+
+        self.assertEqual(titles, ["a-1", "b-3"])
 
     @patch("parsers.rss.fetch_rss")
     def test_skips_failed_feeds(self, mock_fetch):
@@ -279,8 +257,7 @@ class FetchRssAggregatedTests(unittest.TestCase):
 
     @patch("parsers.rss.fetch_rss")
     def test_default_max_items_scales_with_feed_count(self, mock_fetch):
-        # No explicit cap: every feed gets its full items_per_feed share, so a
-        # low-frequency feed with only older posts is never crowded out.
+        # No explicit cap: 10 feeds x 4 slots fits all 40 articles.
         def make_items(feed_idx):
             return [
                 {"title": f"F{feed_idx}-{i}", "link": "", "published": f"2020-{feed_idx+1:02d}-{i+1:02d}T00:00:00Z", "image": ""}
@@ -385,7 +362,7 @@ class SameNameFeedsTests(unittest.TestCase):
     @patch("parsers.rss.fetch_rss")
     def test_fresh_and_stale_feed_with_same_name(self, mock_fetch):
         fresh = [{"title": f"fresh{i}", "link": f"http://a/{i}", "image": "",
-                  "published": f"2026-07-{17 - i:02d}T00:00:00Z"} for i in range(6)]
+                  "published": f"2026-07-{17 - i:02d}T00:00:00Z"} for i in range(3)]
         stale = [{"title": "stale", "link": "http://b/1", "image": "",
                   "published": "2026-06-23T00:00:00Z"}]  # 25 days old
         mock_fetch.side_effect = [("", fresh), ("", stale)]
@@ -398,8 +375,7 @@ class SameNameFeedsTests(unittest.TestCase):
         self.assertEqual(len(warnings), 1)
         self.assertEqual(warnings[0]["feedUrl"], "http://b")
         self.assertEqual(warnings[0]["feedName"], "News")
-        # Both feeds got a guaranteed slot: the stale feed's one story gave way
-        # to its warning, and the fresh feed fills the rest.
+        # The stale feed's one story gave way to its warning.
         self.assertEqual([i["feedUrl"] for i in items],
                          ["http://a", "http://a", "http://a", "http://b"])
         self.assertTrue(all(not i.get("aged") for i in items if i["feedUrl"] == "http://a"))

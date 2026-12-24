@@ -182,6 +182,16 @@ def _parse_published_date(published: str) -> dt.datetime:
     return d
 
 
+# Each newer article from the same feed makes an article count as this many
+# hours older than it is, so a busy feed's 7th story competes with a slow
+# feed's day-old one instead of beating it outright.
+RANK_PENALTY_HOURS = 12
+# A feed's newest article is guaranteed a slot only while it's younger than
+# this; after that it has to earn one on score, so a quiet feed doesn't show
+# the same old post every rotation.
+GUARANTEE_DAYS = 7
+
+
 def fetch_rss_aggregated(
     feeds: list[dict],
     items_per_feed: int = 4,
@@ -190,7 +200,8 @@ def fetch_rss_aggregated(
     hide_days: int | None = None,
     stats: dict[str, dict] | None = None,
 ) -> list[dict]:
-    """Fetch all *feeds* and select the *max_items* most recent articles.
+    """Fetch all *feeds* and select *max_items* articles, balancing recency
+    against how much each feed has already contributed.
 
     Algorithm:
     1. Fetch all available articles from every feed.
@@ -199,13 +210,15 @@ def fetch_rss_aggregated(
        old (defaults to ``STALE_HIDE_DAYS``) — those feeds would be hidden by
        ``mark_stale_feeds`` anyway, so they give up their slots to live feeds.
        Feeds with no parseable dates are kept.
-    3. Every remaining feed's newest article is guaranteed a slot, so low-frequency
-       feeds (e.g. a weekly blog) are never crowded off the board, and
-       ``mark_stale_feeds`` always sees each feed's newest article.
-    4. The remaining slots go to the newest of the other articles,
-       regardless of feed — a busy feed can take more than its share.
-    5. Group the selected articles by feed for display: groups are ordered
-       by their newest selected article, and each group is newest-first.
+    3. Score every remaining article: its age in hours plus
+       ``RANK_PENALTY_HOURS`` for each newer article from the same feed.
+       Lower is better, so each extra story from a busy feed has to beat
+       slower feeds' stories by more.
+    4. Every feed's newest article is guaranteed a slot while it's younger than
+       ``GUARANTEE_DAYS`` (or has no parseable date).
+    5. The best-scoring other articles fill the remaining slots, and the
+       result is ordered by score. That mixes feeds on each page: a slow
+       feed's new post appears near the front and sinks as it ages.
 
     *max_items* defaults to ``len(feeds) * items_per_feed``. If
     an explicit *max_items* is below the feed count, the guarantee wins.
@@ -297,31 +310,33 @@ def fetch_rss_aggregated(
             entry["hidden"] = feed_cfg["url"] in hidden_feeds
             entry["newestDays"] = newest_days.get(feed_cfg["url"])
 
-    # 3. Each feed's newest article (its first in the sorted list) is guaranteed.
-    seen_feeds = set()
-    guaranteed: set[int] = set()
-    for idx, article in enumerate(all_articles):
-        if article["feedUrl"] not in seen_feeds:
-            seen_feeds.add(article["feedUrl"])
-            guaranteed.add(idx)
+    # 3. Score each article (lower is better). The list is newest-first, so
+    # counting a feed's articles as we go gives each one's rank in its feed.
+    # Dateless articles score infinity: they sort last, in feed order.
+    ranks: dict[str, int] = {}
+    guaranteed: list[tuple[float, dict]] = []
+    others: list[tuple[float, dict]] = []
+    for article in all_articles:
+        feed = article["feedUrl"]
+        rank = ranks.get(feed, 0)
+        ranks[feed] = rank + 1
+        d = _parse_published_date(article.get("published", ""))
+        if d == dt.datetime.min:
+            score = float("inf")
+            recent = True  # can't tell, so give it the benefit of the doubt
+        else:
+            age = now - d
+            score = max(0.0, age.total_seconds() / 3600) + rank * RANK_PENALTY_HOURS
+            recent = age < dt.timedelta(days=GUARANTEE_DAYS)
+        # 4. A feed's newest article is guaranteed a slot while it's recent.
+        (guaranteed if rank == 0 and recent else others).append((score, article))
 
-    # 4. Fill the remaining slots by global recency, preserving sorted order.
-    budget = max_items - len(guaranteed)
-    selected: list[dict] = []
-    for idx, article in enumerate(all_articles):
-        if idx in guaranteed:
-            selected.append(article)
-        elif budget > 0:
-            selected.append(article)
-            budget -= 1
-
-    # 5. Group by feed for display. dicts keep insertion order, and we walk
-    # the newest-first list, so groups are ordered by their newest article
-    # and each group is newest-first.
-    groups: dict[str, list[dict]] = {}
-    for article in selected:
-        groups.setdefault(article["feedUrl"], []).append(article)
-    return [article for group in groups.values() for article in group]
+    # 5. The best-scoring others fill what's left, and the same score orders
+    # the result. Sorts are stable, so ties stay newest-first.
+    others.sort(key=lambda s: s[0])
+    selected = guaranteed + others[:max(0, max_items - len(guaranteed))]
+    selected.sort(key=lambda s: s[0])
+    return [article for _, article in selected]
 
 
 # Some upstreams (e.g. CBC's legacy rss.cbc.ca lineup feeds) keep returning
@@ -342,9 +357,9 @@ def mark_stale_feeds(
 ) -> list[dict]:
     """Flag or hide feeds whose newest article has gone stale, by tier.
 
-    *items* is the feed-grouped list produced by ``fetch_rss_aggregated``
-    (interleaved input works too). For each feed, staleness
-    is judged by its newest parseable article's age:
+    *items* is the list produced by ``fetch_rss_aggregated`` (feeds may be
+    interleaved). For each feed, staleness is judged by its newest parseable
+    article's age:
 
     - < *aged_days*: untouched.
     - >= *aged_days*: every item from that feed is marked ``{"aged": True}``
@@ -361,9 +376,11 @@ def mark_stale_feeds(
       rendering; ``fetch_rss_aggregated`` still fetches and
       parses the feed every call, so a new post immediately un-hides it.
 
-    ``fetch_rss_aggregated`` guarantees every feed's newest article a slot, so
-    operating on the aggregated result is sufficient and keeps this concern
-    out of ``fetch_rss_aggregated``.
+    Within a feed ``fetch_rss_aggregated`` always prefers newer articles, so
+    any feed it selected from has its newest article in *items*, and judging
+    staleness from the aggregated result is sufficient. A feed past
+    ``GUARANTEE_DAYS`` that earned no slot isn't in *items*, so it gets no
+    warning entry; the debug panel is where to look for it.
 
     A feed with no parseable dates at all is left untouched — we can't tell
     whether it's stale or merely dateless. *now* is injectable for tests and

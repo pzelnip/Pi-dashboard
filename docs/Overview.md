@@ -277,15 +277,18 @@ Source: `src/parsers/rss.py`, rendering in `src/public/js/rss.js` (`renderRSS`).
   description / summary / content field.
 - **Both RSS 2.0 (`<item>`) and Atom (`<entry>`) are supported** via a
   shared item-builder.
-- **Selection by recency across feeds:** with N feeds configured, the 4×N
-  most recent articles across *all* feeds are selected, 4 per page (so N
-  pages). A busy feed can take more than 4 slots, and every feed is
-  guaranteed at least its newest article, so a low-frequency feed is never
-  crowded off entirely.
-- **Grouped by feed for display:** the selected articles are grouped by feed.
-  Groups are ordered by each feed's newest selected article, and articles
-  within a group are newest-first. A page can span the end of one group and
-  the start of the next.
+- **Balanced selection across feeds:** with N feeds configured, 4×N articles
+  are selected, 4 per page (so N pages). Each article is scored by its age
+  plus 12 hours (`RANK_PENALTY_HOURS`) for every newer article from the same
+  feed, and the lowest scores win. A busy feed can still take more than 4
+  slots, but each extra story has to beat slower feeds' stories by more.
+- **Newest-article guarantee:** a feed's newest article always gets a slot
+  while it is under 7 days old (`GUARANTEE_DAYS`) or has no parseable date.
+  After that it has to earn one on score, so a quiet feed doesn't repeat the
+  same old post every rotation.
+- **Mixed pages:** articles are shown in score order rather than grouped by
+  feed. A slow feed's new post appears near the front and moves back as it
+  ages.
 - Clicking an item opens the article in a new tab.
 - **Card layout:** each item is a card with a coloured left accent bar, a
   thumbnail, source name + logo, and headline on one line, with an
@@ -307,9 +310,14 @@ Source: `src/parsers/rss.py`, rendering in `src/public/js/rss.js` (`renderRSS`).
     oldest selected story (dropped), so the total item count — and pagination —
     is unaffected; the remaining (still-shown) items are marked aged.
   - **≥ 30 days** (`STALE_HIDE_DAYS`) — the feed is excluded before articles
-    are selected, so it gives up its guaranteed slot and the 4×N total is
-    filled from live feeds. The feed is still fetched and parsed every
+    are selected, so it takes no slots and the 4×N total is filled from
+    live feeds. The feed is still fetched and parsed every
     request, so a new post immediately un-hides it.
+
+  The 14- and 20-day tiers only show for a feed that still earns a slot, since
+  the newest-article guarantee ends at 7 days. With several busy feeds
+  configured, a quiet feed usually drops off the panel without a warning; the
+  debug panel's cache table still lists it, with its newest article's age.
 
   This catches feeds that are *dead but still responsive* — e.g. CBC's legacy
   `rss.cbc.ca/lineup/*` feeds keep returning HTTP 200 with a months-old frozen
@@ -454,7 +462,8 @@ keyboard shortcut) opens a debug side-sheet showing:
 - **Cache table** — every entry currently held in `fetch_cached` with
   remaining TTL. RSS feeds show `N articles · M shown` instead: how many
   articles the feed has and how many the RSS panel displays. A feed showing
-  none is amber, with the reason when known (`hidden, newest is 43d old`),
+  none is amber, with the reason when known (`hidden, newest is 43d old`
+  or `crowded out, newest is 17d old`),
   and a feed whose fetch failed is listed in red even though it isn't cached.
   A URL in failure backoff (calendar URLs excepted) gets a red
   `failing: <error> · retry in Ns` line under it, whether or not a stale body
