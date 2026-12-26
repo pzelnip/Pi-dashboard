@@ -1112,6 +1112,76 @@ class SchedulePagesTests(unittest.TestCase):
         self.assertEqual(len(result["openingNight"]["games"]), 2)
         self.assertTrue(result["openingNight"]["isTomorrow"])
 
+    def test_next_game_is_none_without_primary_team(self):
+        self.games_by_day = {self.TODAY: ["FUT"]}
+
+        result = self._overview()
+
+        self.assertIsNone(result["nextGame"])
+        self.assertIsNone(result["primaryTeam"])
+
+    def test_next_game_matches_home_or_away_team_only(self):
+        self.games_by_day = {self.TODAY: ["FUT"]}
+
+        self.assertIsNotNone(self._overview(primary_team="EDM")["nextGame"])
+        self.assertIsNotNone(self._overview(primary_team="VAN")["nextGame"])
+        self.assertIsNone(self._overview(primary_team="MTL")["nextGame"])
+
+    def test_next_game_prefers_live_then_skips_finished(self):
+        tomorrow = self.TODAY + dt.timedelta(days=1)
+        self.games_by_day = {self.TODAY: ["LIVE"], tomorrow: ["FUT"]}
+        self.assertEqual(self._overview(primary_team="EDM")["nextGame"]["state"], "LIVE")
+
+        nhl._pages.clear()
+        for done in ("OVER", "FINAL", "OFF"):
+            with self.subTest(state=done):
+                self.games_by_day[self.TODAY] = [done]
+                self.assertEqual(self._overview(primary_team="EDM")["nextGame"]["state"], "FUT")
+
+    def test_next_game_includes_game_still_live_after_midnight(self):
+        self.games_by_day = {self.TODAY - dt.timedelta(days=1): ["LIVE"], self.TODAY: ["FUT"]}
+
+        self.assertEqual(self._overview(primary_team="EDM")["nextGame"]["state"], "LIVE")
+
+    def test_next_game_on_current_page_costs_no_extra_fetch(self):
+        self.games_by_day = {self.TODAY: ["OFF"], self.TODAY + dt.timedelta(days=5): ["FUT"]}
+
+        self.assertIsNotNone(self._overview(primary_team="EDM")["nextGame"])
+        self.assertEqual({a for a, _ in self.fetched}, {self.TODAY - dt.timedelta(days=1)})
+
+    def test_next_game_found_on_following_page(self):
+        self.games_by_day = {self.TODAY: ["OFF"], self.TODAY + dt.timedelta(days=12): ["FUT"]}
+
+        self.assertIsNotNone(self._overview(primary_team="EDM")["nextGame"])
+
+    def test_next_game_fetch_failure_keeps_scores(self):
+        self.games_by_day = {self.TODAY: ["OFF"]}
+        current = self.TODAY - dt.timedelta(days=1)
+
+        def fetch(url, ttl_seconds, validate=None):
+            if not url.endswith(current.isoformat()):
+                raise OSError("upstream down")
+            return self._fetch(url, ttl_seconds, validate)
+
+        with patch.object(nhl, "fetch_cached", side_effect=fetch), \
+                patch("sys.stderr"):
+            result = nhl.nhl_overview([], today=self.TODAY, primary_team="EDM")
+
+        self.assertIsNone(result["nextGame"])
+        self.assertEqual(len(result["today"]["games"]), 1)
+
+    def test_next_game_skips_postponed(self):
+        def game(state):
+            return {"home": {"abbrev": "EDM"}, "away": {"abbrev": "VAN"},
+                    "state": "FUT", "scheduleState": state}
+
+        tomorrow = self.TODAY + dt.timedelta(days=1)
+        slate = {self.TODAY: [game("PPD"), game("CNCL")], tomorrow: [game("OK")]}
+        with patch.object(nhl, "games_on", side_effect=lambda d, *_: slate.get(d, [])):
+            result = nhl.find_next_game("EDM", [], self.TODAY)
+
+        self.assertEqual(result["scheduleState"], "OK")
+
     def test_page_is_parsed_once_per_body(self):
         raw = _week_page(self.TODAY, {})
         with patch.object(nhl, "fetch_cached", return_value=raw), \

@@ -5,7 +5,7 @@
 // Map of bucket name -> sorted games list, populated by renderNHL. The
 // click handler reads from this to resolve a clicked DOM node back to the
 // rich game payload without stuffing it into data attributes.
-const _nhlGamesByBucket = { today: [], yesterday: [] };
+const _nhlGamesByBucket = { today: [], yesterday: [], next: [] };
 
 function renderNHL(games, containerSelector, emptyMessage = "No games.", bucket = null) {
   const el = document.querySelector(containerSelector);
@@ -435,6 +435,60 @@ function setupGameDetails() {
   });
 }
 
+// Header chip for the primary team (nhl.primaryTeam): the score while they're
+// playing, otherwise when and whom they play next. Hidden when no team is
+// configured or nothing is scheduled soon. A click opens the game details via
+// the same data-nhl-bucket delegation as the cards.
+function renderNextGameChip(game, team) {
+  const chip = document.getElementById("nhl-next");
+  if (!chip) return;
+  _nhlGamesByBucket.next = game ? [game] : [];
+  chip.hidden = !game;
+  if (!game) return;
+
+  const isHome = game.home.abbrev === team;
+  const us = isHome ? game.home : game.away;
+  const them = isHome ? game.away : game.home;
+  const live = isLive(game);
+  const { when, isToday } = nextGameWhen(game);
+  const versus = `${isHome || game.neutralSite ? "vs" : "@"} ${them.abbrev}`;
+  let text = `${when} ${versus}`;
+  if (live) {
+    // Period only ("2nd · 08:32" -> "2nd"); the clock is on the game's card.
+    const period = String(game.statusText || "").split(" · ")[0];
+    const score = us.score != null && them.score != null
+      ? `${us.score}–${them.score} ${them.abbrev}`
+      : versus;
+    text = period ? `${score} · ${period}` : score;
+  }
+
+  chip.classList.toggle("is-live", live);
+  chip.classList.toggle("is-today", live || isToday);
+  chip.style.setProperty("--team-color", _teamColor(us.abbrev));
+  chip.setAttribute("aria-label", `${us.fullName || us.abbrev}, ${live ? "playing now" : "next game"}: ${text}. Show details`);
+  const logoUrl = safeUrl(us.logo);
+  chip.innerHTML = `
+    ${logoUrl ? `<img class="nhl-next-logo" src="${escapeHtml(logoUrl)}" alt="${escapeHtml(us.abbrev)}" onerror="this.replaceWith(this.alt)">` : escapeHtml(us.abbrev)}
+    <span class="nhl-next-text">${escapeHtml(text)}</span>`;
+}
+
+// "Tonight 7:00 PM" / "Tomorrow 5:00 PM" / "Tue 7:00 PM", or "Jan 5 7:00 PM"
+// from a week out, where a weekday would be ambiguous.
+function nextGameWhen(game) {
+  const start = new Date(game.startTime);
+  if (Number.isNaN(start.getTime())) return { when: "Next", isToday: false };
+  const now = new Date();
+  const dayNumber = d => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000;
+  const days = dayNumber(start) - dayNumber(now);
+  let day;
+  if (days <= 0) day = start.getHours() >= 17 ? "Tonight" : "Today";
+  else if (days === 1) day = "Tomorrow";
+  else if (days < 7) day = start.toLocaleDateString("en-US", { weekday: "short" });
+  else day = start.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const time = game.scheduleState === "TBD" ? "TBD" : formatTime(game.startTime);
+  return { when: `${day} ${time}`, isToday: days <= 0 };
+}
+
 const NHL_TITLES = { today: "NHL Scores", yesterday: "Yesterday", offseason: "Off-Season", weather: "Weather", clock: "", countdown: "", season: "Next Season" };
 let nhlRotationMs = 10000;
 let nhlRotator = null;
@@ -459,6 +513,8 @@ async function refreshNHL() {
     }
     _lastNhlPayload = payload;
     nhlSeasonStart = data.seasonStart || null;
+    // The opening-night preview's long title leaves the chip no room.
+    renderNextGameChip(data.openingNight ? null : data.nextGame, data.primaryTeam);
     renderNHL(data.today?.games, "#nhl .view-nhl-today", "No games today.", "today");
     if (data.yesterday) {
       renderNHL(data.yesterday.games, "#nhl .view-nhl-yesterday", "No games yesterday.", "yesterday");

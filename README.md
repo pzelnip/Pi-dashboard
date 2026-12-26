@@ -37,6 +37,8 @@ Edit [src/config.json](src/config.json):
 - `nhl.favorites` — array of team abbreviations (e.g. `["OTT"]`). Favorited teams
   sort to the top of their status group and get a ★ next to the team name. Empty
   array shows all games with no preference.
+- `nhl.primaryTeam` — the one team (e.g. `"EDM"`) whose next game or live score is
+  shown in the NHL panel header. Leave it blank to turn that off.
 - `rss` — array of `{name, url}`. All entries rotate.
 - `rotation.rssSeconds` — how often the RSS panel switches to the next feed.
 - `background.image` — path to an image **on the machine running the dashboard**

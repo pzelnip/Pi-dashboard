@@ -106,6 +106,22 @@ abbreviations, e.g. `["EDM", "VAN", "MTL"]`).
 - Within each status group (live / scheduled / final), favourites bubble to
   the top so the games you care about appear first.
 
+### Next-game chip
+
+Set `nhl.primaryTeam` in `config.json` to one team abbreviation (e.g. `"EDM"`)
+and the NHL panel header shows a small chip with that team's logo and next
+game. It stays put while the panel rotates:
+
+- Upcoming: `Tue 7:00 PM vs CGY` (`@` for away games; `Tomorrow`, or a date
+  such as `Jan 5` from a week out).
+- Game day: `Tonight 7:00 PM vs CGY`, brighter and outlined in the team colour.
+- Playing now: `● 3–2 CGY · 2nd`, with the primary team's score first.
+- Once the game ends, it moves on to the next one.
+
+Clicking it opens the game details modal. It looks 12 days ahead, skips
+postponed and cancelled games, and is hidden when nothing is found, when
+`primaryTeam` is blank, or while the opening-night preview is showing. It is independent of `nhl.favorites`.
+
 ### Playoff round badge
 
 Playoff games (`gameType === 3`) get a Roman-numeral badge derived from the
@@ -558,6 +574,7 @@ file is fixed so they can't overwrite it.
 | `weather.latitude` / `weather.longitude` | Open-Meteo coordinates and Windy.com link target. |
 | `weather.label` | Display string next to the weather panel header. |
 | `nhl.favorites` | Array of team abbreviations; star + sort-to-top. |
+| `nhl.primaryTeam` | One team abbreviation; its next game or live score shows in the NHL panel header. Blank/unset = no chip. |
 | `nhl.seasonStart` | Fallback ISO date of the next season's first game, used only when the NHL schedule doesn't supply `regularSeasonStartDate`; drives the deep-off-season "days until the NHL season" countdown. Unset/past = view hidden. |
 | `countdowns` | Array of `{date, title, icon?}` for the countdown view; optional `icon` sets a per-event emoji (defaults to ⏳). Defined in `config.local.json` and managed via the debug panel UI. |
 | `calendar.urls` | Array of public `.ics` URLs (typically only in `config.local.json`). |

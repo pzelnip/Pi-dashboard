@@ -5,6 +5,7 @@
     "label": "Victoria"
   },
   "nhl": {
+    "primaryTeam": "EDM",
     "favorites": [
       "EDM",
       "VAN",

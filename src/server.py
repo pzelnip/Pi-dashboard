@@ -400,7 +400,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 )
             else:
                 season_start = cfg.get("nhl", {}).get("seasonStart") or None
-                self._send_json(nhl_overview(favorites, season_start))
+                primary_team = str(cfg.get("nhl", {}).get("primaryTeam") or "").strip().upper()
+                self._send_json(
+                    nhl_overview(favorites, season_start, primary_team=primary_team)
+                )
         except Exception as e:
             self._send_error_json(str(e))
 

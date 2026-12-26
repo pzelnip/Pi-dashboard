@@ -10,6 +10,7 @@ will reintroduce a real bug.
 import datetime as dt
 import json
 import os
+import sys
 import threading
 from urllib.parse import quote_plus
 
@@ -401,6 +402,7 @@ def _games_for_day(data: dict, target_date: str, favorites: list[str]) -> list[d
                     "home": _team(home, fav_set),
                     "away": _team(away, fav_set),
                     "state": game.get("gameState", ""),
+                    "scheduleState": game.get("gameScheduleState", ""),
                     "startTime": game.get("startTimeUTC", ""),
                     "statusText": _status_text(game),
                     "seriesText": _series_text(game.get("seriesStatus")),
@@ -563,10 +565,48 @@ def find_opening_night(
     }
 
 
+# How far ahead find_next_game looks: through the end of the second week page
+# (games_on's grid starts at yesterday), so it never costs a third page.
+NEXT_GAME_LOOKAHEAD_DAYS = 12
+
+
+def find_next_game(
+    team: str,
+    favorites: list[str],
+    today: dt.date | None = None,
+) -> dict | None:
+    """*team*'s game in progress, else its next one, or None.
+
+    Finished, postponed and cancelled games are skipped, so this moves on to
+    the following game as soon as the current one ends. The second week page is
+    only read when the current one has nothing left for the team, and a failure
+    to fetch it just means no next game: it mustn't take the scores down.
+    """
+    if today is None:
+        today = dt.date.today()
+    # Start at yesterday for a game still being played past midnight.
+    for offset in range(-1, NEXT_GAME_LOOKAHEAD_DAYS + 1):
+        states = ("LIVE", "CRIT") if offset < 0 else ("LIVE", "CRIT", "PRE", "FUT")
+        try:
+            games = games_on(today + dt.timedelta(days=offset), favorites, today)
+        except Exception as e:
+            print(f"[nhl] next-game lookup failed: {e}", file=sys.stderr)
+            return None
+        for g in games:
+            if (
+                team in (g["home"]["abbrev"], g["away"]["abbrev"])
+                and g["state"] in states
+                and g["scheduleState"] not in ("PPD", "CNCL")
+            ):
+                return g
+    return None
+
+
 def nhl_overview(
     favorites: list[str],
     season_start: str | None = None,
     today: dt.date | None = None,
+    primary_team: str | None = None,
 ) -> dict:
     """The /api/nhl envelope: today's and yesterday's games plus the
     off-season, deep-off-season and opening-night states.
@@ -575,6 +615,9 @@ def nhl_overview(
     schedule's own ``regularSeasonStartDate``, which already names the next
     season's opener during the off-season. The schedule's date wins only while
     it's today or later.
+
+    *primary_team* (``nhl.primaryTeam``) is the one team whose current or next
+    game is returned as ``nextGame`` for the header chip; blank means none.
     """
     if today is None:
         today = dt.date.today()
@@ -621,4 +664,6 @@ def nhl_overview(
         "deepOffSeason": deep_off,
         "seasonStart": season_start,
         "openingNight": opening_night,
+        "primaryTeam": primary_team or None,
+        "nextGame": find_next_game(primary_team, favorites, today) if primary_team else None,
     }

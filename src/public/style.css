@@ -172,6 +172,37 @@ body.has-bg .panel-header h2 { text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55); }
 
 .header-logo { height: 1.2em; width: auto; }
 
+/* Primary team's next game (or live score). Sits against the right-hand
+   controls so it doesn't move as the panel title changes with each view. */
+.nhl-next {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: -4px 18px -4px auto;
+  padding: 3px 12px 3px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-left: 3px solid var(--team-color, var(--accent));
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-dim);
+  font-size: 0.8em;
+  font-weight: 500;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.nhl-next[hidden] { display: none; }
+.nhl-next.is-today { color: var(--text); border-color: var(--team-color, var(--accent)); }
+.nhl-next.is-live .nhl-next-text::before { content: "● "; color: var(--live); }
+.nhl-next-logo { height: 1.5em; width: auto; flex: none; }
+.nhl-next-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The title and controls keep their size; the chip gives way first. */
+#nhl .panel-header h2,
+#nhl .panel-header-right { flex: none; }
+/* Fixed width so "9s ago" -> "10s ago" doesn't nudge the chip. */
+#nhl .updated { min-width: 4.6em; text-align: right; }
+
 .feed-logo {
   height: 1.4em;
   width: auto;
@@ -1351,6 +1382,8 @@ a.wx-link:focus-visible {
     gap: 6px;
     row-gap: 8px;
   }
+
+  .nhl-next { margin-left: 0; margin-right: 0; }
 
   /* Stack city name under "Weather" instead of inline. */
   #weather-title {
