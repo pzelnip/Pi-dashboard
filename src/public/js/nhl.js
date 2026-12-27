@@ -467,9 +467,11 @@ function renderNextGameChip(game, team) {
   chip.style.setProperty("--team-color", _teamColor(us.abbrev));
   chip.setAttribute("aria-label", `${us.fullName || us.abbrev}, ${live ? "playing now" : "next game"}: ${text}. Show details`);
   const logoUrl = safeUrl(us.logo);
+  const themLogoUrl = safeUrl(them.logo);
   chip.innerHTML = `
     ${logoUrl ? `<img class="nhl-next-logo" src="${escapeHtml(logoUrl)}" alt="${escapeHtml(us.abbrev)}" onerror="this.replaceWith(this.alt)">` : escapeHtml(us.abbrev)}
-    <span class="nhl-next-text">${escapeHtml(text)}</span>`;
+    <span class="nhl-next-text">${escapeHtml(text)}</span>
+    ${themLogoUrl ? `<img class="nhl-next-logo" src="${escapeHtml(themLogoUrl)}" alt="" onerror="this.remove()">` : ""}`;
 }
 
 // "Tonight 7:00 PM" / "Tomorrow 5:00 PM" / "Tue 7:00 PM", or "Jan 5 7:00 PM"

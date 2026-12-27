@@ -109,8 +109,8 @@ abbreviations, e.g. `["EDM", "VAN", "MTL"]`).
 ### Next-game chip
 
 Set `nhl.primaryTeam` in `config.json` to one team abbreviation (e.g. `"EDM"`)
-and the NHL panel header shows a small chip with that team's logo and next
-game. It stays put while the panel rotates:
+and the NHL panel header shows a small chip with that team's logo, its next
+game, and the opponent's logo. It stays put while the panel rotates:
 
 - Upcoming: `Tue 7:00 PM vs CGY` (`@` for away games; `Tomorrow`, or a date
   such as `Jan 5` from a week out).
