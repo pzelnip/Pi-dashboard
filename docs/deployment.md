@@ -11,7 +11,7 @@ included) live in [`docs/`](.).
 - **URL:** <http://localhost:8080>
 - **Kiosk command:** `chromium --kiosk 'http://localhost:8080/?fx=lite'`
   (`?fx=lite` picks the cheaper visual-effects preset for the kiosk only, to
-  save CPU; see [pi_setup_notes.md](pi_setup_notes.md))
+  save CPU; see [pi/README.md](../pi/README.md#kiosk-autostart))
 
 ### Update flow
 
@@ -35,7 +35,7 @@ included) live in [`docs/`](.).
 | `update-dashboard.sh` | Poll + pull + restart script (run by cron)               |
 | `restart-kiosk.sh`    | Nightly service + Chromium restart (run by cron)         |
 | `update.log`          | Output of the cron-driven update script                  |
-| `pi/`                 | Pi troubleshooting guide and one-time Pi settings        |
+| `pi/`                 | Setting up and troubleshooting the Pi itself             |
 
 ---
 

@@ -1,12 +1,12 @@
-# Pi troubleshooting
+# Pi setup and troubleshooting
 
-For problems with the Raspberry Pi itself rather than the dashboard: what to do
-when it drops off the network, and the settings that keep its logs and make a
-dropout less likely. Setting up the dashboard is in
+For the Raspberry Pi itself rather than the dashboard: what to do when it drops
+off the network, and how to set up a freshly flashed SD card. The dashboard
+service, cron jobs and updates are in
 [docs/deployment.md](../docs/deployment.md).
 
 - [If the Pi drops off the network](#if-the-pi-drops-off-the-network)
-- [One-time Pi settings](#one-time-pi-settings)
+- [Setting up a fresh Pi](#setting-up-a-fresh-pi)
 - [Past incidents](#past-incidents)
 
 ## If the Pi drops off the network
@@ -31,7 +31,7 @@ the router's app. If that works, the problem is the Wi-Fi.
 
 `-b -1` means "the previous boot". If the Pi has rebooted more than once since
 the outage, find the right one with `journalctl --list-boots`. This relies on
-the journal being saved to disk; see [One-time Pi settings](#one-time-pi-settings).
+the journal being saved to disk; see [Logs and Wi-Fi](#logs-and-wi-fi).
 
 ```bash
 # Wi-Fi connection history just before the reboot
@@ -52,9 +52,44 @@ tail -50 ~/temp/sandbox/Pi-dashboard/update.log
 | `mmc0` or `I/O error`                           | Failing SD card; back it up and replace it          |
 | `Could not resolve host` in `update.log`        | No network; the first one shows when it started     |
 
-## One-time Pi settings
+## Setting up a fresh Pi
 
-Needed again only after re-flashing the SD card.
+Needed again only after re-flashing the SD card. Clone the repo into
+`~/temp/sandbox` and follow [docs/deployment.md](../docs/deployment.md) to get
+the server running, then do the two steps below.
+
+### Kiosk autostart
+
+Creates the launcher, which waits for the server and then opens Chromium, and
+runs it at login. The nightly `restart-kiosk.sh` uses the same launcher.
+
+```bash
+cat > ~/temp/sandbox/runKiosk.sh <<'END'
+#!/bin/sh
+
+until curl -sf http://localhost:8080/api/version >/dev/null; do
+  sleep 1
+done
+
+exec chromium --kiosk --password-store=basic 'http://localhost:8080/?fx=lite'
+END
+chmod +x ~/temp/sandbox/runKiosk.sh
+
+mkdir -p ~/.config/autostart
+cat > ~/.config/autostart/dashboard-kiosk.desktop <<'END'
+[Desktop Entry]
+Type=Application
+Name=Dashboard Kiosk
+Exec=/home/pi/temp/sandbox/runKiosk.sh
+X-GNOME-Autostart-enabled=true
+END
+```
+
+`?fx=lite` picks the cheaper visual effects for the kiosk only, because the Pi
+draws every frame in software. See "Visual effects" in
+[docs/Overview.md](../docs/Overview.md).
+
+### Logs and Wi-Fi
 
 ```bash
 # Keep the system journal across reboots, capped at 100 MB. Raspberry Pi OS

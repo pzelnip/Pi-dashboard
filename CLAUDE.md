@@ -10,8 +10,8 @@ A zero-dependency Pi-kiosk dashboard. A single Python stdlib HTTP server serves 
 
 All Pi-runtime code lives under `src/` (server, parsers, cache, config, the
 checked-in `config.json`, and the static frontend in `src/public/`). Docs live
-under `docs/`; `CLAUDE.md` and `README.md` stay at the repo root. Pi-specific
-troubleshooting and OS settings live in `pi/README.md`.
+under `docs/`; `CLAUDE.md` and `README.md` stay at the repo root. Setup and
+troubleshooting of the Pi itself live in `pi/README.md`.
 
 ```bash
 python3 src/server.py             # serves on :8080
