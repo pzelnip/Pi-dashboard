@@ -35,6 +35,7 @@ included) live in [`docs/`](.).
 | `update-dashboard.sh` | Poll + pull + restart script (run by cron)               |
 | `restart-kiosk.sh`    | Nightly service + Chromium restart (run by cron)         |
 | `update.log`          | Output of the cron-driven update script                  |
+| `pi/`                 | Pi troubleshooting guide and one-time Pi settings        |
 
 ---
 
@@ -218,6 +219,9 @@ pi ALL=NOPASSWD: /bin/systemctl restart dashboard.service
 ---
 
 ## Troubleshooting
+
+If the Pi itself is unreachable (ssh says `Host is down`, all panels empty), see
+[pi/README.md](../pi/README.md).
 
 **Tail the update script log** (shows cron runs, pulls, failures):
 
